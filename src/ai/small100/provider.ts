@@ -176,6 +176,7 @@ export class Small100Provider implements TranslationProvider {
 
   /** Direct translation of one short text; `target` selects the output language (no pivot language). */
   async translate(text: string, source: string, target: string, signal?: AbortSignal): Promise<TranslationResult> {
+    if (signal?.aborted) throw new ProviderError('cancelled', 'cancelled');
     if (!isSmall100Lang(source) || !isSmall100Lang(target)) throw new ProviderError(`SMaLL-100 does not support ${source}→${target}`, 'failed');
     const id = `t-${++this.seq}`;
     const cacheKey = `${source}|${target}|${text}`;
@@ -215,6 +216,8 @@ export class Small100Provider implements TranslationProvider {
   /** Cancels everything queued, terminates the worker and frees its memory (the stored model stays). */
   async dispose(): Promise<void> {
     clearTimeout(this.idleTimer);
+    this.cache.clear();
+    this.cacheHits = 0;
     const pending = [...this.queue];
     this.queue = [];
     for (const j of pending) j.reject(new ProviderError('cancelled', 'cancelled'));

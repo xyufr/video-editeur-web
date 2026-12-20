@@ -157,3 +157,42 @@ export function snapPoints(p: Project, playhead: number, exclude: string, extra:
   for (const c of p.cues) if (c.id !== exclude) { pts.add(c.start); pts.add(c.end); }
   return [...pts];
 }
+
+export interface IndexedItems {
+  items: Item[];
+  /** Monotonically non-decreasing prefix max of `item.end`, so binary search never drops overlapping long items. */
+  maxEnd: number[];
+}
+
+export function indexRowItems(raw: Item[]): IndexedItems {
+  const items = raw.length > 1 ? raw.slice().sort((a, b) => a.start - b.start) : raw;
+  const maxEnd = new Array<number>(items.length);
+  let hi = -Infinity;
+  for (let i = 0; i < items.length; i++) {
+    if (items[i].end > hi) hi = items[i].end;
+    maxEnd[i] = hi;
+  }
+  return { items, maxEnd };
+}
+
+/** Exact O(log n + k) slice containing every item overlapping [visibleStart, visibleEnd], including overlapping long items. */
+export function visibleSlice(indexed: IndexedItems, visibleStart: number, visibleEnd: number): Item[] {
+  const { items, maxEnd } = indexed;
+  if (items.length <= 32) return items;
+  // First index with start > visibleEnd
+  let lo = 0, hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (items[mid].start <= visibleEnd) lo = mid + 1;
+    else hi = mid;
+  }
+  const endIdx = lo;
+  // First index whose prefix maxEnd >= visibleStart (no item before lo2 can reach visibleStart)
+  let lo2 = 0, hi2 = endIdx;
+  while (lo2 < hi2) {
+    const mid = (lo2 + hi2) >>> 1;
+    if (maxEnd[mid] < visibleStart) lo2 = mid + 1;
+    else hi2 = mid;
+  }
+  return items.slice(lo2, endIdx);
+}

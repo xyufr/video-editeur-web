@@ -11,7 +11,7 @@ import { t } from '../i18n';
 import { deleteSelection, duplicateSelection, splitAtPlayhead } from '../state/actions';
 import { useEditor } from '../state/store';
 import { pickAndImport } from './MediaPanel';
-import { frameMs, seek, step, togglePlay } from './playerBridge';
+import { currentPlayheadMs, frameMs, seek, step, togglePlay } from './playerBridge';
 import { saveProject } from './Toolbar';
 import { perfStore } from '../perf/store';
 
@@ -42,7 +42,7 @@ export function copySelection() {
 export function paste() {
   const s = useEditor.getState();
   if (!clipboard) return;
-  const at = Math.round(s.playhead);
+  const at = Math.round(currentPlayheadMs());
   if (clipboard.kind === 'cue') {
     const cues = clipboard.cues;
     const first = Math.min(...cues.map((c) => c.start));
@@ -120,14 +120,14 @@ export function handleShortcut(e: KeyboardEvent) {
   if (e.altKey) return;
   switch (key) {
     case ' ': return run(togglePlay);
-    case 'ArrowLeft': return run(() => (e.shiftKey ? seek(s.playhead - 1000) : step(-1)));
-    case 'ArrowRight': return run(() => (e.shiftKey ? seek(s.playhead + 1000) : step(1)));
+    case 'ArrowLeft': return run(() => (e.shiftKey ? seek(currentPlayheadMs() - 1000) : step(-1)));
+    case 'ArrowRight': return run(() => (e.shiftKey ? seek(currentPlayheadMs() + 1000) : step(1)));
     case 'Home': return run(() => seek(0));
     case 'End': return run(() => seek(s.project.duration - frameMs()));
     case 'Delete': case 'Backspace': return run(() => deleteSelection(true));
     case 's': case 'S': return run(splitAtPlayhead);
-    case 'i': case 'I': return run(() => useEditor.setState({ inPoint: Math.round(s.playhead) }));
-    case 'o': case 'O': return run(() => useEditor.setState({ outPoint: Math.round(s.playhead) }));
+    case 'i': case 'I': return run(() => useEditor.setState({ inPoint: Math.round(currentPlayheadMs()) }));
+    case 'o': case 'O': return run(() => useEditor.setState({ outPoint: Math.round(currentPlayheadMs()) }));
     case 'Escape': return run(() => s.select({ kind: 'none', ids: [] }));
   }
 }

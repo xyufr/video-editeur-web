@@ -32,6 +32,7 @@ export class MemoryBudgetManager {
   };
   private evictors = new Map<string, Evictor>();
   private pressure: MemoryPressure = 'normal';
+  private reclaiming = false;
 
   constructor(budgetBytes = defaultBudgetBytes()) {
     this.budgetBytes = budgetBytes;
@@ -75,25 +76,30 @@ export class MemoryBudgetManager {
       memoryBudgetBytes: this.budgetBytes,
       pressureLevel: this.pressure,
     });
-    if (this.pressure === 'critical') {
+    if (this.pressure === 'critical' && !this.reclaiming) {
       this.reclaim(managed - Math.round(this.budgetBytes * 0.7));
     }
   }
 
   /** Ask registered caches to evict cold entries in priority order. */
   reclaim(targetBytes: number): number {
-    if (targetBytes <= 0) return 0;
-    const ordered = [...this.evictors.values()].sort((a, b) => a.priority - b.priority);
-    let freed = 0;
-    for (const ev of ordered) {
-      if (freed >= targetBytes) break;
-      const got = ev.evict(targetBytes - freed);
-      if (got > 0) {
-        freed += got;
-        perfMonitor.recordCacheEviction(1);
+    if (targetBytes <= 0 || this.reclaiming) return 0;
+    this.reclaiming = true;
+    try {
+      const ordered = [...this.evictors.values()].sort((a, b) => a.priority - b.priority);
+      let freed = 0;
+      for (const ev of ordered) {
+        if (freed >= targetBytes) break;
+        const got = ev.evict(targetBytes - freed);
+        if (got > 0) {
+          freed += got;
+          perfMonitor.recordCacheEviction(1);
+        }
       }
+      return freed;
+    } finally {
+      this.reclaiming = false;
     }
-    return freed;
   }
 }
 

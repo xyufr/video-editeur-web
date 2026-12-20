@@ -1,7 +1,7 @@
 // Draws one output frame of a project: scene → decoded pictures → compositor → subtitle overlay.
 // The same class runs in the preview (main thread) and in the export worker, so both produce the same image.
 import { bakeLook, type CubeLUT } from '../core/lut';
-import type { Project, VideoClip } from '../core/types';
+import type { Project, RGBA, VideoClip } from '../core/types';
 import type { Compositor, EraseDraw, FrameImage, LayerDraw } from './compositor';
 import { ImagePictureSource, MediaInputs, VideoPictureSource, reportFrameCacheBytes, type PictureSource } from './frames';
 import { memoryBudget } from './memoryBudget';
@@ -47,12 +47,16 @@ function countActiveEffects(c: VideoClip): number {
   return n;
 }
 
-/** Fast allocation-light cache key for static subtitle items (replaces per-frame JSON.stringify). */
-function subtitleCacheKey(items: SubtitleItem[], width: number, height: number): string {
+function rgbaKey(c: RGBA | undefined): string {
+  return c ? `${c.r},${c.g},${c.b},${c.a}` : '';
+}
+
+/** Fast allocation-light cache key for static subtitle items (covers every rendered SubtitleStyle field). */
+export function subtitleCacheKey(items: SubtitleItem[], width: number, height: number): string {
   let out = `${width}x${height}`;
   for (let i = 0; i < items.length; i++) {
     const { cue, style: s } = items[i];
-    out += `|${cue.id}:${cue.text}:${s.font}:${s.size}:${s.x.toFixed(3)}:${s.y.toFixed(3)}:${s.color.r.toFixed(2)},${s.color.g.toFixed(2)},${s.color.b.toFixed(2)},${s.color.a.toFixed(2)}:${s.background.a.toFixed(2)}:${s.outlineWidth}:${s.effect ?? ''}:${s.bold ? 1 : 0}:${s.italic ? 1 : 0}:${s.opacity ?? 1}:${s.width ?? ''}:${s.alignment ?? ''}`;
+    out += `|${cue.id}:${cue.text}:${s.font}:${s.size}:${s.x}:${s.y}:${s.width ?? ''}:${s.alignment ?? ''}:${rgbaKey(s.color)}:${rgbaKey(s.outline)}:${s.outlineWidth}:${rgbaKey(s.background)}:${s.readability ?? ''}:${s.bold ? 1 : 0}:${s.italic ? 1 : 0}:${s.effect ?? ''}:${rgbaKey(s.effectColor)}:${s.showTypewriterCursor ?? ''}:${s.lineSpacing ?? 0}:${s.letterSpacing ?? 0}:${s.opacity ?? 1}:${s.shadow ?? 0}:${s.safeMargin ?? 0}`;
   }
   return out;
 }

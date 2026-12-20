@@ -6,6 +6,7 @@ import { formatBytes, formatTime, t } from '../i18n';
 import { thumbnails } from '../media/analysis';
 import { addAsOverlay, addMusic, addToTimeline, importFiles, reconnectMedia, removeMedia, usageCount } from '../state/actions';
 import { MEDIA_DRAG_TYPE } from './timeline/model';
+import { currentPlayheadMs } from './playerBridge';
 import { useEditor, type MediaItem } from '../state/store';
 import { IconButton, Select } from './primitives';
 
@@ -132,9 +133,13 @@ function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
   }, [item.file, item.status, item.kind, item.info?.duration]);
   useEffect(() => {
     const c = canvasRef.current;
-    if (!c || !thumb) return;
-    c.width = thumb.width; c.height = thumb.height;
-    c.getContext('2d')!.drawImage(thumb, 0, 0);
+    if (!c || !thumb || thumb.width === 0 || thumb.height === 0) return;
+    try {
+      c.width = thumb.width; c.height = thumb.height;
+      c.getContext('2d')!.drawImage(thumb, 0, 0);
+    } catch {
+      // Bitmap was evicted and closed before paint; keep previous canvas contents
+    }
   }, [thumb]);
   const Icon = item.kind === 'audio' ? FileAudio : item.kind === 'image' ? FileImage : item.kind === 'lut' ? Palette : FileVideo;
   const info = item.info;
@@ -149,7 +154,7 @@ function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
       <ContextMenu.Trigger asChild>
         <div className={`group relative flex cursor-default flex-col overflow-hidden rounded-md border ${usable ? 'border-grid hover:border-accent/60' : 'border-danger/50'} bg-panel2`}
           title={`${item.name}\n${details}${item.error ? `\n${item.error}` : ''}`} data-testid="media-item" data-name={item.name} data-status={item.status}
-          onDoubleClick={() => usable && (item.kind === 'audio' ? addMusic(item.id, useEditor.getState().playhead) : addToTimeline([item.id]))}
+          onDoubleClick={() => usable && (item.kind === 'audio' ? addMusic(item.id, currentPlayheadMs()) : addToTimeline([item.id]))}
           draggable={usable} onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DRAG_TYPE, item.id); e.dataTransfer.effectAllowed = 'copy'; }}>
           {/* Fixed 16:9 frame for every file: portrait or square pictures are letterboxed, never stretch the tile. */}
           <div className={`relative flex aspect-video shrink-0 items-center justify-center overflow-hidden ${thumb ? 'bg-black' : 'bg-black/40'}`}>
@@ -159,7 +164,7 @@ function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
             {!usable && <span className="absolute inset-0 flex items-center justify-center bg-black/60 text-[11px] text-warn"><AlertTriangle size={14} className="mr-1" />{item.status === 'probing' ? t('Reading…') : item.status === 'error' ? t('Unsupported') : t('Offline')}</span>}
             {usable && item.kind !== 'lut' && (
               <span className="absolute right-1 top-1 hidden group-hover:block">
-                <IconButton label={item.kind === 'audio' ? t('Add as music') : t('Add to timeline')} className="!h-6 !min-w-6 bg-black/70" onClick={() => (item.kind === 'audio' ? addMusic(item.id, useEditor.getState().playhead) : addToTimeline([item.id]))}><Plus size={14} /></IconButton>
+                <IconButton label={item.kind === 'audio' ? t('Add as music') : t('Add to timeline')} className="!h-6 !min-w-6 bg-black/70" onClick={() => (item.kind === 'audio' ? addMusic(item.id, currentPlayheadMs()) : addToTimeline([item.id]))}><Plus size={14} /></IconButton>
               </span>
             )}
           </div>
@@ -173,7 +178,7 @@ function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
             <ContextMenu.Item className="menu-item" disabled={!usable} onSelect={() => addToTimeline([item.id])}>{t('Add to main track')}</ContextMenu.Item>
             <ContextMenu.Item className="menu-item" disabled={!usable} onSelect={() => addAsOverlay([item.id])}>{t('Add as overlay track at playhead')}</ContextMenu.Item>
           </>}
-          {(item.kind === 'video' || item.kind === 'audio') && <ContextMenu.Item className="menu-item" disabled={!usable || !item.info?.hasAudio} onSelect={() => addMusic(item.id, useEditor.getState().playhead)}>{t('Add audio as music at playhead')}</ContextMenu.Item>}
+          {(item.kind === 'video' || item.kind === 'audio') && <ContextMenu.Item className="menu-item" disabled={!usable || !item.info?.hasAudio} onSelect={() => addMusic(item.id, currentPlayheadMs())}>{t('Add audio as music at playhead')}</ContextMenu.Item>}
           {item.kind === 'image' && <ContextMenu.Item className="menu-item" disabled={!usable} onSelect={() => useEditor.getState().apply((p) => ({ ...p, cover: { imagePath: item.path } }))}>{t('Use as MP4 cover image')}</ContextMenu.Item>}
           <ContextMenu.Separator className="menu-sep" />
           <ContextMenu.Item className="menu-item" onSelect={() => void pickAndImport()}>{t('Relink / replace file…')}</ContextMenu.Item>

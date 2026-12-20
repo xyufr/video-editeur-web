@@ -5,6 +5,7 @@ import { buildCsvReport, buildJsonReport, buildSummaryText, reportFilename } fro
 import { perfMonitor } from '../../src/perf/monitor';
 import { perfStore } from '../../src/perf/store';
 import { MemoryBudgetManager } from '../../src/engine/memoryBudget';
+import { taskScheduler } from '../../src/engine/scheduler';
 
 describe('PerfRingBuffer & NumberRing', () => {
   it('bounds capacity and computes accurate window stats', () => {
@@ -123,5 +124,48 @@ describe('MemoryBudgetManager', () => {
     mgr.setBucket('gpu', 950);
     expect(mgr.pressureLevel).toBe('critical');
     expect(evicted[0]).toBe('thumbs');
+  });
+
+  it('prevents infinite recursion when evictors update buckets while pressure stays critical', () => {
+    const mgr = new MemoryBudgetManager(1000);
+    let thumbCalls = 0;
+    let frameCalls = 0;
+    mgr.registerEvictor('thumbs', 5, () => {
+      thumbCalls++;
+      // Re-enters setBucket while gpu alone still exceeds 90% critical threshold
+      mgr.setBucket('thumbnail', 0);
+      return 10;
+    });
+    mgr.registerEvictor('frames', 20, () => {
+      frameCalls++;
+      mgr.setBucket('frame', 0);
+      return 10;
+    });
+    mgr.setBucket('thumbnail', 10);
+    mgr.setBucket('frame', 10);
+    expect(() => mgr.setBucket('gpu', 950)).not.toThrow();
+    expect(thumbCalls).toBe(1);
+    expect(frameCalls).toBe(1);
+    expect(mgr.pressureLevel).toBe('critical');
+  });
+});
+
+describe('UnifiedTaskScheduler background resume', () => {
+  it('notifies listeners once scrubbing and exporting both finish', () => {
+    let woken = 0;
+    const off = taskScheduler.onBackgroundReady(() => { woken++; });
+    try {
+      taskScheduler.setScrubbing(true);
+      taskScheduler.setExporting(true);
+      expect(taskScheduler.shouldDeferBackground()).toBe(true);
+      taskScheduler.setScrubbing(false);
+      expect(woken).toBe(0); // still exporting
+      taskScheduler.setExporting(false);
+      expect(woken).toBe(1);
+    } finally {
+      off();
+      taskScheduler.setScrubbing(false);
+      taskScheduler.setExporting(false);
+    }
   });
 });

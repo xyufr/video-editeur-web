@@ -216,6 +216,28 @@ describe('Small100Provider (fake worker)', () => {
     await expect(p.translate('a', 'fr', 'zh')).rejects.toMatchObject({ code: 'corrupted', parts: ['encoder.onnx.part003'] });
     expect(seen).toHaveBeenCalledWith(['encoder.onnx.part003']);
   });
+
+  it('honours AbortSignal even on cached translations and clears cache on dispose', async () => {
+    let calls = 0;
+    const fw = fakeWorker((m, reply) => {
+      if (m.type === 'init') return reply({ type: 'ready', id: m.id, ms: 1 });
+      calls++;
+      reply({ type: 'result', id: m.id, text: `v${calls}:${m.text}`, unknown: 0, truncated: false, ms: 2 });
+    });
+    const p = new Small100Provider({ createWorker: fw.factory, idleMs: 0, base: 'http://x/' });
+    expect((await p.translate('bonjour', 'fr', 'zh')).text).toBe('v1:bonjour');
+    expect((await p.translate('bonjour', 'fr', 'zh')).text).toBe('v1:bonjour');
+    expect(calls).toBe(1);
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(p.translate('bonjour', 'fr', 'zh', aborted.signal)).rejects.toMatchObject({ code: 'cancelled' });
+
+    await p.dispose();
+    expect((await p.translate('bonjour', 'fr', 'zh')).text).toBe('v2:bonjour');
+    expect(calls).toBe(2);
+    await p.dispose();
+  });
 });
 
 // ------------------------------------------------------------------ download manager

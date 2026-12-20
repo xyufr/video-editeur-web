@@ -15,6 +15,7 @@ class UnifiedTaskScheduler {
   private scrubbing = false;
   private exporting = false;
   private aiRunning = false;
+  private backgroundReadyListeners = new Set<() => void>();
 
   get currentMode(): SchedulerMode {
     return this.mode;
@@ -38,13 +39,26 @@ class UnifiedTaskScheduler {
   }
 
   setScrubbing(v: boolean): void {
+    const wasDeferred = this.shouldDeferBackground();
     this.scrubbing = v;
     this.recompute();
+    if (wasDeferred && !this.shouldDeferBackground()) this.notifyBackgroundReady();
   }
 
   setExporting(v: boolean): void {
+    const wasDeferred = this.shouldDeferBackground();
     this.exporting = v;
     this.recompute();
+    if (wasDeferred && !this.shouldDeferBackground()) this.notifyBackgroundReady();
+  }
+
+  onBackgroundReady(fn: () => void): () => void {
+    this.backgroundReadyListeners.add(fn);
+    return () => { this.backgroundReadyListeners.delete(fn); };
+  }
+
+  private notifyBackgroundReady(): void {
+    for (const fn of this.backgroundReadyListeners) fn();
   }
 
   setAiRunning(v: boolean): void {

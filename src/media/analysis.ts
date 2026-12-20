@@ -148,7 +148,30 @@ const idOf = (file: Blob) => {
 const thumbLru = new Map<string, ThumbEntry>();
 const thumbByFile = new Map<Blob, Map<number, ImageBitmap>>();
 const thumbPending = new Map<Blob, Set<number>>();
+const thumbWaiters = new Map<Blob, Set<() => void>>();
+const deferredThumbWaiters = new Set<() => void>();
 let thumbTotalBytes = 0;
+
+taskScheduler.onBackgroundReady(() => {
+  if (!deferredThumbWaiters.size) return;
+  const list = [...deferredThumbWaiters];
+  deferredThumbWaiters.clear();
+  for (const fn of list) fn();
+});
+
+function addThumbWaiter(file: Blob, fn: () => void) {
+  let set = thumbWaiters.get(file);
+  if (!set) { set = new Set(); thumbWaiters.set(file, set); }
+  set.add(fn);
+}
+
+function flushThumbWaiters(file: Blob) {
+  const set = thumbWaiters.get(file);
+  if (!set?.size) return;
+  const list = [...set];
+  set.clear();
+  for (const fn of list) fn();
+}
 
 function evictThumbKey(key: string): number {
   const entry = thumbLru.get(key);
@@ -188,36 +211,55 @@ export function thumbnails(file: Blob, times: number[], height: number, onReady:
 
   const fid = idOf(file);
   const missing: number[] = [];
+  let hasInFlight = false;
   for (const t of times) {
     if (cache.has(t)) {
       // LRU touch
       const k = `${fid}:${t}`;
       const e = thumbLru.get(k);
       if (e) { thumbLru.delete(k); thumbLru.set(k, e); }
-    } else if (!inFlight.has(t)) {
+    } else if (inFlight.has(t)) {
+      hasInFlight = true;
+    } else {
       missing.push(t);
     }
   }
 
-  // Defer new thumbnail extraction while rapidly scrubbing or exporting (P4 priority)
-  if (missing.length && !taskScheduler.shouldDeferBackground()) {
-    // Limit batch size per call so worker stays responsive
-    const batch = missing.slice(0, 16);
-    batch.forEach((t) => inFlight!.add(t));
-    void call<Thumb[]>({ type: 'thumbs', file, times: batch, height }).then((list) => {
-      for (const { time, bitmap } of list) {
-        const k = `${fid}:${time}`;
-        if (thumbLru.has(k)) evictThumbKey(k);
-        const bytes = bitmap.width * bitmap.height * 4;
-        thumbLru.set(k, { file, time, bitmap, bytes });
-        cache!.set(time, bitmap);
-        thumbTotalBytes += bytes;
-        perfMonitor.trackResource('imageBitmaps', 1);
-      }
-      enforceThumbLimits();
-      batch.forEach((t) => inFlight!.delete(t));
-      onReady();
-    }).catch(() => batch.forEach((t) => inFlight!.delete(t)));
+  if (hasInFlight) addThumbWaiter(file, onReady);
+
+  // Defer new thumbnail extraction while rapidly scrubbing or exporting (P4 priority),
+  // and wake callers as soon as background work resumes.
+  if (missing.length) {
+    if (taskScheduler.shouldDeferBackground()) {
+      deferredThumbWaiters.add(onReady);
+    } else {
+      addThumbWaiter(file, onReady);
+      // Limit batch size per call so worker stays responsive
+      const batch = missing.slice(0, 16);
+      batch.forEach((t) => inFlight!.add(t));
+      void call<Thumb[]>({ type: 'thumbs', file, times: batch, height }).then((list) => {
+        // File may have been forgotten/cleared while worker was decoding
+        if (thumbByFile.get(file) !== cache) {
+          for (const { bitmap } of list) { try { bitmap.close(); } catch { /* ignore */ } }
+          return;
+        }
+        for (const { time, bitmap } of list) {
+          const k = `${fid}:${time}`;
+          if (thumbLru.has(k)) evictThumbKey(k);
+          const bytes = bitmap.width * bitmap.height * 4;
+          thumbLru.set(k, { file, time, bitmap, bytes });
+          cache!.set(time, bitmap);
+          thumbTotalBytes += bytes;
+          perfMonitor.trackResource('imageBitmaps', 1);
+        }
+        enforceThumbLimits();
+        batch.forEach((t) => inFlight!.delete(t));
+        flushThumbWaiters(file);
+      }).catch(() => {
+        batch.forEach((t) => inFlight!.delete(t));
+        flushThumbWaiters(file);
+      });
+    }
   }
   return cache;
 }
@@ -235,6 +277,7 @@ export function forgetFile(file: Blob) {
   }
   thumbByFile.delete(file);
   thumbPending.delete(file);
+  thumbWaiters.delete(file);
   memoryBudget.setBucket('thumbnail', thumbTotalBytes);
 }
 
@@ -243,6 +286,8 @@ export function clearAnalysisCaches() {
   for (const key of [...thumbLru.keys()]) evictThumbKey(key);
   thumbByFile.clear();
   thumbPending.clear();
+  thumbWaiters.clear();
+  deferredThumbWaiters.clear();
   waveforms.clear();
   latestWaveform.clear();
   waveformListeners.clear();

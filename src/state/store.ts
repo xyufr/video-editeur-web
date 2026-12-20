@@ -110,6 +110,11 @@ export interface EditorState {
 }
 
 let toastId = 1;
+let livePlayheadMs = 0;
+
+/** Latest playhead position in ms without triggering Zustand updates (stays exact during 60 Hz playback & scrubbing). */
+export function getLivePlayhead(): number { return livePlayheadMs; }
+export function setLivePlayhead(ms: number): void { livePlayheadMs = Math.max(0, ms); }
 const HISTORY_LIMIT_DEFAULT = 150;
 const HISTORY_LIMIT_LARGE = 60; // Cap snapshot count when project has 500+ cues/clips to keep memory bounded
 
@@ -160,6 +165,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   replaceProject(p, info) {
+    livePlayheadMs = 0;
     set((s) => ({
       project: p, projectId: info.id, projectName: info.name,
       savedProject: p, savedJson: info.savedJson ?? '',
@@ -179,7 +185,11 @@ export const useEditor = create<EditorState>((set, get) => ({
     set((s) => ({ project: future[0], past: [...past, project], future: future.slice(1), revision: s.revision + 1 }));
   },
 
-  setPlayhead: (ms) => set({ playhead: Math.max(0, ms) }),
+  setPlayhead: (ms) => {
+    const clamped = Math.max(0, ms);
+    livePlayheadMs = clamped;
+    set({ playhead: clamped });
+  },
   setPlaying: (playing) => set({ playing }),
   select: (selection) => set({ selection }),
   toast(text, kind = 'info', action) {
@@ -199,7 +209,7 @@ export const useEditor = create<EditorState>((set, get) => ({
   setLut: (path, cube) => set((s) => ({ luts: { ...s.luts, [path]: cube } })),
   setDialog: (dialog) => set({ dialog }),
   setProjectName: (projectName) => set({ projectName }),
-  markSaved: () => set((s) => ({ savedProject: s.project })),
+  markSaved: () => set((s) => ({ savedProject: s.project, savedJson: s.savedJson || 'saved' })),
 }));
 
 export const isDirty = (s: Pick<EditorState, 'project' | 'savedProject'>) => s.savedProject !== s.project;

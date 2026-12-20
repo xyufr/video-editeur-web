@@ -7,6 +7,7 @@ import { addSubtitle, deleteSelection, duplicateSelection, newEmptyProject, proj
 import { isDirty, useEditor } from '../state/store';
 import { useShallow } from 'zustand/react/shallow';
 import { pickAndImport } from './MediaPanel';
+import { currentPlayheadMs } from './playerBridge';
 import { IconButton, downloadBlob } from './primitives';
 import { openAiDialog, openSubtitleTools } from './dialogs/dialogTriggers';
 import { addingText } from '../core/project';
@@ -57,7 +58,7 @@ function pickSubtitleFile(language: 'fr' | 'zh' | 'en') {
 
 export function Toolbar() {
   const view = useEditor(useShallow((x) => ({ project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs, projectName: x.projectName, savedProject: x.savedProject })));
-  const s = { ...useEditor.getState(), ...view, get playhead() { return useEditor.getState().playhead; } };
+  const s = { ...useEditor.getState(), ...view, get playhead() { return currentPlayheadMs(); } };
   const dirty = isDirty(s);
   const exportSubs = (format: 'srt' | 'vtt', lang: 'fr' | 'zh' | 'en', second?: 'fr' | 'zh' | 'en') => {
     const { name, text } = subtitleExport(format, lang, second);

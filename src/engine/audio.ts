@@ -14,15 +14,25 @@ import type { MediaResolver } from './render';
 import { resample, timeStretch } from './stretch';
 
 export const OUTPUT_RATE = 48000;
+const READ_AHEAD_S = 6;
+export const MAX_AUDIO_CACHE_S = 12;
+
+export interface DecodedAudioWindow {
+  start: number;
+  rate: number;
+  data: Float32Array[];
+}
+
+export type AudioWindowDecoder = (start: number, end: number) => Promise<DecodedAudioWindow | null>;
 
 export class AudioReader {
   private acquired = false;
   private track?: Promise<InputAudioTrack | null>;
   private sink?: AudioSampleSink;
-  private cache?: { start: number; rate: number; data: Float32Array[] };
+  private cache?: DecodedAudioWindow;
   private scratch = new Float32Array(0);
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(private inputs: MediaInputs, private file: Blob) {}
+  constructor(private inputs: MediaInputs, private file: Blob, private decodeOverride?: AudioWindowDecoder) {}
 
   get cacheBytes(): number {
     if (!this.cache) return 0;
@@ -41,7 +51,8 @@ export class AudioReader {
   }
 
   /** Decode [start, end) seconds at the source rate, stereo. */
-  private async decode(start: number, end: number): Promise<{ start: number; rate: number; data: Float32Array[] } | null> {
+  private async decode(start: number, end: number): Promise<DecodedAudioWindow | null> {
+    if (this.decodeOverride) return this.decodeOverride(start, end);
     const sink = await this.ensure();
     if (!sink) return null;
     let rate = 0;
@@ -72,20 +83,48 @@ export class AudioReader {
     return { start, rate, data };
   }
 
+  /** Read a single window whose duration fits within MAX_AUDIO_CACHE_S. */
+  private async readWindow(start: number, end: number, rate: number, frames: number): Promise<Float32Array[]> {
+    if (frames <= 0 || end <= start) return [new Float32Array(Math.max(0, frames)), new Float32Array(Math.max(0, frames))];
+    const covered = (c: DecodedAudioWindow) => start >= c.start - 1e-6 && end <= c.start + c.data[0].length / c.rate + 1e-6;
+    if (!this.cache || !covered(this.cache)) {
+      // Read ahead (sequential preview/export) while keeping each cached PCM window bounded to MAX_AUDIO_CACHE_S.
+      const ahead = Math.max(end, start + READ_AHEAD_S);
+      this.cache = (await this.decode(Math.max(0, start - 0.05), ahead)) ?? undefined;
+    }
+    const c = this.cache;
+    if (!c) return [new Float32Array(frames), new Float32Array(frames)];
+    const i0 = Math.max(0, Math.round((start - c.start) * c.rate));
+    const i1 = Math.max(i0, Math.min(c.data[0].length, Math.round((end - c.start) * c.rate)));
+    return c.data.map((ch) => (c.rate === rate && i1 - i0 === frames ? ch.slice(i0, i1) : resample(ch.subarray(i0, i1), frames)));
+  }
+
   /** Stereo audio for [start, end) seconds of the source at `rate`, exactly round((end-start)*rate) frames. */
   read(start: number, end: number, rate = OUTPUT_RATE, frames = Math.max(0, Math.round((end - start) * rate))): Promise<Float32Array[]> {
     const run = this.queue.then(async () => {
-      const covered = (c: NonNullable<typeof this.cache>) => start >= c.start - 1e-6 && end <= c.start + c.data[0].length / c.rate + 1e-6;
-      if (!this.cache || !covered(this.cache)) {
-        // Read ahead (sequential preview/export) but keep the window bounded (max 12 s to limit PCM footprint).
-        const ahead = Math.min(Math.max(end, start + 6), start + 12);
-        this.cache = (await this.decode(Math.max(0, start - 0.05), ahead)) ?? undefined;
+      if (frames <= 0 || end <= start) return [new Float32Array(Math.max(0, frames)), new Float32Array(Math.max(0, frames))];
+      const totalDuration = end - start;
+      if (totalDuration <= MAX_AUDIO_CACHE_S) {
+        return this.readWindow(start, end, rate, frames);
       }
-      const c = this.cache;
-      if (!c) return [new Float32Array(frames), new Float32Array(frames)];
-      const i0 = Math.max(0, Math.round((start - c.start) * c.rate));
-      const i1 = Math.max(i0, Math.min(c.data[0].length, Math.round((end - c.start) * c.rate)));
-      return c.data.map((ch) => (c.rate === rate && i1 - i0 === frames ? ch.slice(i0, i1) : resample(ch.subarray(i0, i1), frames)));
+      // Requests longer than MAX_AUDIO_CACHE_S (e.g. 30 s Whisper chunks or sped-up clips) are decoded in
+      // bounded sub-windows so the full range is preserved without truncating/stretching or bloating cache memory.
+      const out = [new Float32Array(frames), new Float32Array(frames)];
+      let cursor = start;
+      let frameOffset = 0;
+      while (frameOffset < frames && cursor < end - 1e-9) {
+        const subEnd = Math.min(end, cursor + MAX_AUDIO_CACHE_S);
+        const nextFrameOffset = subEnd >= end - 1e-9 ? frames : Math.min(frames, Math.round(((subEnd - start) / totalDuration) * frames));
+        const subFrames = nextFrameOffset - frameOffset;
+        if (subFrames > 0) {
+          const chunk = await this.readWindow(cursor, subEnd, rate, subFrames);
+          out[0].set(chunk[0], frameOffset);
+          out[1].set(chunk[1], frameOffset);
+          frameOffset = nextFrameOffset;
+        }
+        cursor = subEnd;
+      }
+      return out;
     });
     this.queue = run.catch(() => undefined);
     return run;

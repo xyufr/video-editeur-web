@@ -17,7 +17,7 @@ import { t, tc } from '../i18n';
 import { kindFromName, probeMedia } from '../media/probe';
 import { clearAnalysisCaches, forgetFile } from '../media/analysis';
 import { db } from './db';
-import { mediaForPath, useEditor, type MediaItem } from './store';
+import { getLivePlayhead, mediaForPath, useEditor, type MediaItem } from './store';
 
 const IMAGE_SOURCE_MS = 3_600_000;
 const IMAGE_DEFAULT_MS = 5000;
@@ -162,14 +162,14 @@ export function addToTimeline(ids: string[]) {
     const added = visual.map(clipFor);
     get().apply((p) => appendingClips(p, added), { select: { kind: 'clip', ids: [added[0].id] } });
   }
-  for (const a of audio) addMusic(a.id, get().playhead);
+  for (const a of audio) addMusic(a.id, getLivePlayhead());
 }
 
 export function addAsOverlay(ids: string[]) {
   const items = ids.map((id) => get().media.find((m) => m.id === id)).filter((m): m is MediaItem => !!m && m.status === 'ready' && (m.kind === 'video' || m.kind === 'image'));
   if (!items.length) return;
   const list = items.map(clipFor);
-  get().apply((p) => addingLayerTrack(p, list, Math.min(get().playhead, Math.max(0, p.duration))), { select: { kind: 'clip', ids: [list[0].id] } });
+  get().apply((p) => addingLayerTrack(p, list, Math.min(getLivePlayhead(), Math.max(0, p.duration))), { select: { kind: 'clip', ids: [list[0].id] } });
 }
 
 /**
@@ -201,7 +201,7 @@ export function addMusic(id: string, at: number) {
 
 /** Split whatever is selected (or under the playhead) at the playhead. */
 export function splitAtPlayhead() {
-  const s = get(), p = s.project, t0 = Math.round(s.playhead);
+  const s = get(), p = s.project, t0 = Math.round(getLivePlayhead());
   if (s.selection.kind === 'music' && s.selection.ids.length) { s.apply((q) => cuttingMusic(q, s.selection.ids[0], t0)); return; }
   if (s.selection.kind === 'cue' && s.selection.ids.length) { splitCue(s.selection.ids[0], t0); return; }
   const id = s.selection.kind === 'clip' ? s.selection.ids[0] : placements(p).find((pl) => pl.start < t0 && t0 < pl.start + clipDuration(pl.clip))?.clip.id;
@@ -298,7 +298,7 @@ export function addSubtitle(language: Language, trackID?: string) {
   const s = get();
   let cue: Cue | undefined;
   s.apply((p) => {
-    cue = newCue(p, language, Math.round(s.playhead), trackID);
+    cue = newCue(p, language, Math.round(getLivePlayhead()), trackID);
     const next = { ...p, cues: [...p.cues, cue] };
     if (language === 'en') next.showEnglish = true;
     validate(next);
@@ -460,5 +460,5 @@ export function newEmptyProject() {
 
 export function activeCueAtPlayhead(): Cue | undefined {
   const s = get();
-  return activeCues(s.project, s.playhead)[0];
+  return activeCues(s.project, getLivePlayhead())[0];
 }

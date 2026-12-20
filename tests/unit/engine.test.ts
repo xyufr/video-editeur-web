@@ -3,11 +3,16 @@
 import { describe, expect, it } from 'vitest';
 import { MODELS, translationRoute, variantSize } from '../../src/ai/catalog';
 import { newProject } from '../../src/core/project';
-import type { Project, VideoClip } from '../../src/core/types';
+import { defaultStyle, rgba } from '../../src/core/style';
+import type { Cue, Project, SubtitleStyle, VideoClip } from '../../src/core/types';
 import { projectSize, sceneAt } from '../../src/engine/scene';
+import { AudioReader, MAX_AUDIO_CACHE_S, OUTPUT_RATE, type DecodedAudioWindow } from '../../src/engine/audio';
+import { MediaInputs } from '../../src/engine/frames';
+import { subtitleCacheKey } from '../../src/engine/render';
 import { resample, timeStretch } from '../../src/engine/stretch';
 import { layoutText, tokenize, type Ctx2D } from '../../src/engine/textLayout';
 import { reconcileChunks, isHallucination, timedTextToCues } from '../../src/core/subtitles';
+import { indexRowItems, visibleSlice, type Item } from '../../src/ui/timeline/model';
 
 const clip = (id: string, sourceEnd: number, extra: Partial<VideoClip> = {}): VideoClip => ({
   id, path: `local:${id}/${id}.mp4`, sourceDuration: sourceEnd, sourceStart: 0, sourceEnd, transition: 0, effects: { brightness: 0, contrast: 1, saturation: 1, fadeIn: 0, fadeOut: 0 }, ...extra,
@@ -162,5 +167,171 @@ describe('peak normalization', async () => {
     expect(normalizeGain(0.95)).toBeCloseTo(0.94);
     expect(normalizeGain(0.1)).toBe(2);
     expect(normalizeGain(0)).toBeUndefined();
+  });
+});
+
+describe('AudioReader', () => {
+  const zeroCrossingsPerSecond = (x: Float32Array, rate: number) => {
+    let z = 0;
+    for (let i = 1; i < x.length; i++) if ((x[i - 1] < 0) !== (x[i] < 0)) z++;
+    return (z / 2) / (x.length / rate);
+  };
+
+  /** Synthesizes a stereo source whose frequency changes per time band so truncation or time-stretching is immediately detectable. */
+  const makeFakeDecoder = (sourceRate = OUTPUT_RATE, freqAt = (t: number) => (t < 12 ? 440 : t < 24 ? 880 : t < 36 ? 660 : 520)) => {
+    const calls: { start: number; end: number }[] = [];
+    const decode = async (start: number, end: number): Promise<DecodedAudioWindow> => {
+      calls.push({ start, end });
+      const frames = Math.max(1, Math.ceil((end - start) * sourceRate));
+      const left = new Float32Array(frames);
+      const right = new Float32Array(frames);
+      for (let i = 0; i < frames; i++) {
+        const t = start + i / sourceRate;
+        const v = Math.sin(2 * Math.PI * freqAt(t) * t);
+        left[i] = v;
+        right[i] = -v;
+      }
+      return { start, rate: sourceRate, data: [left, right] };
+    };
+    return { decode, calls };
+  };
+
+  it('decodes full 30 s Whisper chunks without truncation or pitch shift while bounding cache size', async () => {
+    const { decode, calls } = makeFakeDecoder(48000);
+    const reader = new AudioReader(new MediaInputs(), new Blob([]), decode);
+    const whisperRate = 16000;
+    const [left, right] = await reader.read(0, 30, whisperRate);
+
+    expect(left.length).toBe(30 * whisperRate);
+    expect(right.length).toBe(30 * whisperRate);
+
+    // Check interior 1 s windows in each band (0-12 s: 440 Hz, 12-24 s: 880 Hz, 24-30 s: 660 Hz).
+    // Before the fix, 12 s was stretched to 30 s (~176 Hz everywhere and 12-30 s dropped completely).
+    expect(zeroCrossingsPerSecond(left.subarray(2 * whisperRate, 4 * whisperRate), whisperRate)).toBeCloseTo(440, -1);
+    expect(zeroCrossingsPerSecond(left.subarray(14 * whisperRate, 16 * whisperRate), whisperRate)).toBeCloseTo(880, -1);
+    expect(zeroCrossingsPerSecond(left.subarray(26 * whisperRate, 28 * whisperRate), whisperRate)).toBeCloseTo(660, -1);
+    expect(zeroCrossingsPerSecond(right.subarray(26 * whisperRate, 28 * whisperRate), whisperRate)).toBeCloseTo(660, -1);
+
+    // Every decoded window stays within the bounded PCM cache limit (plus 50 ms packet lookback).
+    expect(calls.length).toBeGreaterThanOrEqual(3);
+    for (const c of calls) expect(c.end - c.start).toBeLessThanOrEqual(MAX_AUDIO_CACHE_S + 0.05 + 1e-6);
+    expect(reader.cacheBytes).toBeLessThanOrEqual(Math.ceil((MAX_AUDIO_CACHE_S + 0.05) * 48000) * 2 * 4 + 16);
+    reader.close();
+  });
+
+  it('preserves alignment across overlapping 30 s Whisper windows and > 30 s sped-up reads', async () => {
+    const { decode } = makeFakeDecoder(48000);
+    const reader = new AudioReader(new MediaInputs(), new Blob([]), decode);
+    const whisperRate = 16000;
+
+    const [chunk0] = await reader.read(0, 30, whisperRate);
+    const [chunk1] = await reader.read(25, 55, whisperRate);
+
+    // The 5 s overlap ([25, 30) in chunk0 vs [0, 5) in chunk1) must stay phase-aligned to sub-sample accuracy.
+    let dot = 0, normA = 0, normB = 0, maxDiff = 0;
+    const overlapFrames = 5 * whisperRate;
+    for (let i = 100; i < overlapFrames - 100; i++) {
+      const a = chunk0[25 * whisperRate + i];
+      const b = chunk1[i];
+      dot += a * b;
+      normA += a * a;
+      normB += b * b;
+      maxDiff = Math.max(maxDiff, Math.abs(a - b));
+    }
+    expect(dot / Math.sqrt(normA * normB)).toBeGreaterThan(0.995);
+    expect(maxDiff).toBeLessThan(0.15);
+
+    // Tail of chunk 1 (e.g. 40-42 s) must contain the 520 Hz band, not silence or stretched 25-37 s audio.
+    expect(zeroCrossingsPerSecond(chunk1.subarray(15 * whisperRate, 17 * whisperRate), whisperRate)).toBeCloseTo(520, -1);
+
+    // Sped-up clip read > 30 s (45 s source audio) is also intact end-to-end.
+    const [longRead] = await reader.read(0, 45, whisperRate);
+    expect(longRead.length).toBe(45 * whisperRate);
+    expect(zeroCrossingsPerSecond(longRead.subarray(40 * whisperRate, 42 * whisperRate), whisperRate)).toBeCloseTo(520, -1);
+    reader.close();
+  });
+
+  it('keeps read-ahead caching for short sequential preview chunks', async () => {
+    const { decode, calls } = makeFakeDecoder(48000);
+    const reader = new AudioReader(new MediaInputs(), new Blob([]), decode);
+
+    for (let t = 0; t < 5; t += 0.25) {
+      const [l] = await reader.read(t, t + 0.25, 48000);
+      expect(l.length).toBe(12000);
+    }
+    // All 20 sequential 0.25 s reads within [0, 5) are served from a single 6 s read-ahead decode.
+    expect(calls.length).toBe(1);
+    reader.close();
+  });
+
+  it('handles empty ranges and null decoders safely', async () => {
+    const reader = new AudioReader(new MediaInputs(), new Blob([]), async () => null);
+    const [emptyL, emptyR] = await reader.read(5, 5, 16000);
+    expect(emptyL.length).toBe(0);
+    expect(emptyR.length).toBe(0);
+
+    const [silentL] = await reader.read(0, 20, 16000);
+    expect(silentL.length).toBe(20 * 16000);
+    expect(silentL.every((v) => v === 0)).toBe(true);
+    reader.close();
+  });
+});
+
+describe('subtitleCacheKey', () => {
+  it('invalidates when any rendered SubtitleStyle field changes', () => {
+    const cue: Cue = { id: 'c1', language: 'fr', start: 0, end: 2000, text: 'Bonjour' };
+    const baseStyle: SubtitleStyle = {
+      ...defaultStyle(),
+      background: rgba(0, 0, 0, 0.7),
+      outline: rgba(0, 0, 0, 1),
+      effect: 'neon',
+      effectColor: rgba(0.1, 0.9, 1, 1),
+    };
+    const base = subtitleCacheKey([{ cue, style: baseStyle }], 1920, 1080);
+
+    const mutations: Partial<SubtitleStyle>[] = [
+      { background: rgba(1, 0, 0, 0.7) },       // background RGB with same alpha
+      { outline: rgba(1, 1, 0, 1) },            // outline color
+      { effectColor: rgba(1, 0.2, 0.2, 1) },    // effect tint color
+      { readability: false },
+      { shadow: 0.6 },
+      { lineSpacing: 0.25 },
+      { letterSpacing: 4 },
+      { safeMargin: 0.08 },
+      { showTypewriterCursor: false },
+      { color: rgba(1, 1, 0.996, 1) },          // fine-grained color change (1/255)
+      { x: 0.5004 },                            // fine-grained position change
+      { y: 0.1704 },
+    ];
+    for (const patch of mutations) {
+      expect(subtitleCacheKey([{ cue, style: { ...baseStyle, ...patch } }], 1920, 1080)).not.toBe(base);
+    }
+  });
+});
+
+describe('timeline visibleSlice', () => {
+  const cueItem = (id: string, start: number, end: number): Item => ({
+    kind: 'cue', id, start, end, locked: false,
+    cue: { id, language: 'fr', start, end, text: id },
+  });
+
+  it('retains long overlapping items when > 32 items exist on a track', () => {
+    const raw: Item[] = [cueItem('long', 5000, 60000)];
+    for (let i = 0; i < 60; i++) {
+      raw.push(cueItem(`short-${i}`, 6000 + i * 1000, 6500 + i * 1000));
+    }
+    const indexed = indexRowItems(raw);
+
+    const mid = visibleSlice(indexed, 25000, 35000);
+    expect(mid.map((x) => x.id)).toContain('long');
+    expect(mid.map((x) => x.id)).toContain('short-20');
+    expect(mid.map((x) => x.id)).not.toContain('short-50');
+
+    const tail = visibleSlice(indexed, 55000, 58000);
+    expect(tail.map((x) => x.id)).toContain('long');
+    expect(tail.map((x) => x.id)).toContain('short-50');
+
+    const after = visibleSlice(indexed, 70000, 80000);
+    expect(after.length).toBe(0);
   });
 });

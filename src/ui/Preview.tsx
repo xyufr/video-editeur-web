@@ -23,6 +23,7 @@ function withoutGrades(p: Project): Project {
 
 export function Preview() {
   const project = useEditor((s) => s.project);
+  const projectId = useEditor((s) => s.projectId);
   const media = useEditor((s) => s.media);
   const luts = useEditor((s) => s.luts);
   const quality = useEditor((s) => s.prefs.previewQuality);
@@ -84,6 +85,15 @@ export function Preview() {
     player.seek(s.playhead);
     return () => { player.dispose(); canvas.remove(); if (playerRef.current === player) playerRef.current = null; };
   }, [compositor]);
+
+  const prevProjectIdRef = useRef(projectId);
+  useEffect(() => {
+    if (prevProjectIdRef.current === projectId) return;
+    prevProjectIdRef.current = projectId;
+    playerRef.current?.pause();
+    playerRef.current?.seek(0);
+    if (!playerRef.current) emitPlayhead(0);
+  }, [projectId]);
 
   useEffect(() => { playerRef.current?.setResolver(resolverFor(media, luts)); }, [media, luts]);
   useEffect(() => {

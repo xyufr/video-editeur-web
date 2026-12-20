@@ -1,20 +1,19 @@
 // Connects UI controls to the single preview player instance.
 // Provides a zero-React-re-render 60 Hz playhead pub/sub channel for the Preview timecode & Timeline playhead.
 import type { PreviewPlayer } from '../engine/player';
-import { useEditor } from '../state/store';
+import { getLivePlayhead, setLivePlayhead, useEditor } from '../state/store';
 
 export const playerRef: { current: PreviewPlayer | null } = { current: null };
 
 type PlayheadListener = (ms: number) => void;
 const playheadListeners = new Set<PlayheadListener>();
-let latestPlayheadMs = 0;
 
 export function currentPlayheadMs(): number {
-  return playerRef.current ? playerRef.current.time : latestPlayheadMs;
+  return playerRef.current ? playerRef.current.time : getLivePlayhead();
 }
 
 export function emitPlayhead(ms: number): void {
-  latestPlayheadMs = ms;
+  setLivePlayhead(ms);
   for (const fn of playheadListeners) fn(ms);
 }
 

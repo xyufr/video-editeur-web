@@ -16,7 +16,7 @@ import { mediaForPath, useEditor, type MediaItem } from '../../state/store';
 import { currentPlayheadMs, scrubEnd, scrubStart, scrubTo, seek, subscribePlayhead } from '../playerBridge';
 import { IconButton } from '../primitives';
 import type { TrackDestination } from '../../core/layers';
-import { buildRows, dragPreview, rowItems, snapPoints, MEDIA_DRAG_TYPE, RULER_H, type DragMode, type Item, type Row } from './model';
+import { buildRows, dragPreview, indexRowItems, rowItems, snapPoints, visibleSlice, MEDIA_DRAG_TYPE, RULER_H, type DragMode, type IndexedItems, type Item, type Row } from './model';
 import type { Project } from '../../core/types';
 
 const HEADER_W = 196;
@@ -36,28 +36,6 @@ function readPalette() {
 
 interface DragState {
   item: Item; mode: DragMode; startX: number; startY: number; startMs: number; preview?: Project; error?: boolean; lane?: number; moved: boolean;
-}
-
-/** Binary search for the first item whose `end >= startMs` in a start-sorted list (with max-duration safety). */
-function visibleSlice(items: Item[], visibleStart: number, visibleEnd: number): Item[] {
-  if (items.length <= 32) return items;
-  // Find rightmost index with start <= visibleEnd via binary search
-  let lo = 0, hi = items.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (items[mid].start <= visibleEnd) lo = mid + 1;
-    else hi = mid;
-  }
-  const endIdx = lo;
-  // Scan backwards from visibleStart region (cues/clips on one track rarely overlap much)
-  let lo2 = 0, hi2 = endIdx;
-  while (lo2 < hi2) {
-    const mid = (lo2 + hi2) >>> 1;
-    if (items[mid].end < visibleStart) lo2 = mid + 1;
-    else hi2 = mid;
-  }
-  const startIdx = Math.max(0, lo2 - 2);
-  return items.slice(startIdx, endIdx);
 }
 
 /** Quantized thumbnail interval (seconds) adapted to timeline zoom level. */
@@ -106,24 +84,16 @@ export function Timeline() {
   const palette = useMemo(() => readPalette(), [theme]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- labels depend on the interface language
   const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown, lang]);
-  // Memoize sorted row items so 1000 cues / 200 clips are not re-filtered on every draw or pointermove
+  // Memoize start-sorted & maxEnd-indexed row items so 1000 cues / 200 clips render & hit-test in O(log n)
   const shownItemsByRow = useMemo(() => {
-    const map = new Map<string, Item[]>();
-    for (const row of rows) {
-      const list = rowItems(shown, row);
-      if (list.length > 1) list.sort((a, b) => a.start - b.start);
-      map.set(row.key, list);
-    }
+    const map = new Map<string, IndexedItems>();
+    for (const row of rows) map.set(row.key, indexRowItems(rowItems(shown, row)));
     return map;
   }, [shown, rows]);
   const committedItemsByRow = useMemo(() => {
     if (shown === project) return shownItemsByRow;
-    const map = new Map<string, Item[]>();
-    for (const row of rows) {
-      const list = rowItems(project, row);
-      if (list.length > 1) list.sort((a, b) => a.start - b.start);
-      map.set(row.key, list);
-    }
+    const map = new Map<string, IndexedItems>();
+    for (const row of rows) map.set(row.key, indexRowItems(rowItems(project, row)));
     return map;
   }, [shown, project, rows, shownItemsByRow]);
   // Rows of the committed project (not the drag preview), for choosing the track a clip is dragged to.
@@ -171,7 +141,7 @@ export function Timeline() {
   // Waveforms for every audio-bearing file on the timeline (with proper listener cleanup).
   useEffect(() => {
     const files = new Set<Blob>();
-    for (const row of rows) for (const it of (committedItemsByRow.get(row.key) ?? [])) {
+    for (const row of rows) for (const it of (committedItemsByRow.get(row.key)?.items ?? [])) {
       const path = it.kind === 'clip' ? it.clip.path : it.kind === 'music' ? it.music.path : '';
       const m = path ? mediaForPath(media, path) : undefined;
       if (m?.file && m.info?.hasAudio && m.info.canDecodeAudio !== false) files.add(m.file);
@@ -224,7 +194,8 @@ export function Timeline() {
         for (let x = -row.height; x < W; x += 10) { g.beginPath(); g.moveTo(x, top + row.height); g.lineTo(x + row.height, top); g.stroke(); }
         g.restore();
       }
-      for (const it of visibleSlice(shownItemsByRow.get(row.key) ?? [], visibleStart, visibleEnd)) {
+      const rowIndexed = shownItemsByRow.get(row.key);
+      for (const it of rowIndexed ? visibleSlice(rowIndexed, visibleStart, visibleEnd) : []) {
         if (it.end < visibleStart || it.start > visibleEnd) continue;
         const x0 = xOf(it.start), x1 = xOf(it.end);
         const x = Math.max(-4, x0), w = Math.min(W + 4, x1) - x;
@@ -292,7 +263,8 @@ export function Timeline() {
     const row = rows[ri];
     const ms = msOf(x);
     const tolMs = 7 / pxPerMs;
-    const items = visibleSlice(committedItemsByRow.get(row.key) ?? [], ms - tolMs, ms + tolMs);
+    const rowIndexed = committedItemsByRow.get(row.key);
+    const items = rowIndexed ? visibleSlice(rowIndexed, ms - tolMs, ms + tolMs) : [];
     const item = items.find((it) => ms >= it.start && ms < it.end) ?? items.find((it) => Math.abs(xOf(it.end) - x) < 6 || Math.abs(xOf(it.start) - x) < 6);
     if (!item) return { row };
     const edge = Math.abs(xOf(item.start) - x) < 7 ? 'start' : Math.abs(xOf(item.end) - x) < 7 ? 'end' : undefined;
