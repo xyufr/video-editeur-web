@@ -131,6 +131,11 @@ export function App() {
     <Tooltip.Provider delayDuration={400}>
       <div className="flex h-full flex-col bg-window text-ink" data-testid="app" data-lang={prefs.lang}>
         <Toolbar />
+        {typeof VideoDecoder === 'undefined' && (
+          <div role="alert" data-testid="no-webcodecs" className="border-b border-danger/40 bg-danger/15 px-3 py-1.5 text-[12px]">
+            {t('This browser does not support WebCodecs, so videos cannot be decoded or exported. Use a recent Chrome, Edge, Safari or Firefox.')}
+          </div>
+        )}
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
             {left > 0 && <>
