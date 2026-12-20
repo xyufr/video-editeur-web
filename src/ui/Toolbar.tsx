@@ -121,14 +121,6 @@ export function Toolbar() {
         <Item onSelect={() => s.setDialog('ai')} testId="menu-ai-open"><Sparkles size={14} />{t('Transcribe and translate (local)…')}</Item>
         <Item onSelect={() => openAiDialog('bilingual')} testId="menu-ai-bilingual"><Languages size={14} />{t('Generate bilingual subtitles…')}</Item>
       </MenuButton>
-      <div className="mx-2 h-5 w-px bg-grid" />
-      <IconButton label={t('Undo')} shortcut={`${mod}Z`} onClick={s.undo} disabled={!s.past.length} testId="undo"><Undo2 size={16} /></IconButton>
-      <IconButton label={t('Redo')} shortcut={`${mod}⇧Z`} onClick={s.redo} disabled={!s.future.length} testId="redo"><Redo2 size={16} /></IconButton>
-      <IconButton label={t('Split at playhead')} shortcut="S" onClick={splitAtPlayhead} testId="split"><Scissors size={16} /></IconButton>
-      <IconButton label={t('Duplicate')} onClick={() => duplicateSelection()} disabled={s.selection.kind !== 'clip'}><Copy size={16} /></IconButton>
-      <IconButton label={t('Delete')} shortcut="⌫" onClick={() => deleteSelection(true)} disabled={!s.selection.ids.length} testId="delete"><Trash2 size={16} /></IconButton>
-      <IconButton label={s.prefs.snapping ? t('Snapping on') : t('Snapping off')} active={s.prefs.snapping} onClick={() => s.setPrefs({ snapping: !s.prefs.snapping })}><Magnet size={16} /></IconButton>
-      <IconButton label={t('Add subtitle at playhead')} onClick={() => addSubtitle(s.project.cues.some((c) => c.language === 'fr') || !s.project.cues.length ? 'fr' : 'zh')}><Plus size={16} /></IconButton>
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-2 text-[12px] text-muted">
         <span className="truncate" data-testid="project-title">{s.projectName || t('Untitled project')}</span>
         {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-warn" title={t('Unsaved changes')} data-testid="dirty-indicator" />}
@@ -142,5 +134,22 @@ export function Toolbar() {
       <IconButton label={t('Settings, storage and privacy')} onClick={() => s.setDialog('settings')} testId="settings"><Settings size={16} /></IconButton>
       <button className="btn btn-primary ml-1" onClick={() => s.setDialog('export')} data-testid="export-open" disabled={s.project.duration <= 0}><Download size={15} />{t('Export')}</button>
     </header>
+  );
+}
+
+/** Editing buttons (undo/redo, split, duplicate, delete, snapping, add subtitle), shown in the playback bar under the preview. */
+export function EditTools() {
+  const view = useEditor(useShallow((x) => ({ project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs })));
+  const s = { ...useEditor.getState(), ...view };
+  return (
+    <div className="flex shrink-0 items-center gap-0.5" data-testid="edit-tools">
+      <IconButton label={t('Undo')} shortcut={`${mod}Z`} onClick={s.undo} disabled={!s.past.length} testId="undo"><Undo2 size={16} /></IconButton>
+      <IconButton label={t('Redo')} shortcut={`${mod}⇧Z`} onClick={s.redo} disabled={!s.future.length} testId="redo"><Redo2 size={16} /></IconButton>
+      <IconButton label={t('Split at playhead')} shortcut="S" onClick={splitAtPlayhead} testId="split"><Scissors size={16} /></IconButton>
+      <IconButton label={t('Duplicate')} onClick={() => duplicateSelection()} disabled={s.selection.kind !== 'clip'}><Copy size={16} /></IconButton>
+      <IconButton label={t('Delete')} shortcut="⌫" onClick={() => deleteSelection(true)} disabled={!s.selection.ids.length} testId="delete"><Trash2 size={16} /></IconButton>
+        <IconButton label={s.prefs.snapping ? t('Snapping on') : t('Snapping off')} active={s.prefs.snapping} onClick={() => s.setPrefs({ snapping: !s.prefs.snapping })}><Magnet size={16} /></IconButton>
+      <IconButton label={t('Add subtitle at playhead')} onClick={() => addSubtitle(s.project.cues.some((c) => c.language === 'fr') || !s.project.cues.length ? 'fr' : 'zh')}><Plus size={16} /></IconButton>
+    </div>
   );
 }

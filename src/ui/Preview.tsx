@@ -13,6 +13,7 @@ import { formatTime, t } from '../i18n';
 import { resolverFor, useEditor, mediaForPath } from '../state/store';
 import { playerRef, step, togglePlay } from './playerBridge';
 import { IconButton, Select } from './primitives';
+import { EditTools } from './Toolbar';
 
 /** The project with every colour effect neutralized (for the before/after comparison). */
 function withoutGrades(p: Project): Project {
@@ -116,22 +117,27 @@ export function Preview() {
           </div>
         )}
       </div>
-      <div className="flex h-10 shrink-0 items-center gap-1 border-t border-grid bg-panel px-2">
-        <IconButton label={t('Previous frame')} shortcut="←" onClick={() => step(-1)}><SkipBack size={16} /></IconButton>
-        <IconButton label={playing ? t('Pause') : t('Play')} shortcut="Space" onClick={togglePlay} testId="play"><span>{playing ? <Pause size={18} /> : <Play size={18} />}</span></IconButton>
-        <IconButton label={t('Next frame')} shortcut="→" onClick={() => step(1)}><SkipForward size={16} /></IconButton>
-        <span className="ml-2 tabular-nums text-[12px]" data-testid="time"><span className="text-ink">{formatTime(playhead)}</span><span className="text-muted"> / {formatTime(project.duration)}</span></span>
-        <div className="flex-1" />
-        <IconButton label={compare ? t('Show after') : t('Compare before/after color')} active={compare} onClick={() => setCompare(!compare)}><SplitSquareHorizontal size={16} /></IconButton>
-        <IconButton label={showSubs ? t('Hide subtitles in preview') : t('Show subtitles in preview')} active={showSubs} onClick={() => setShowSubs(!showSubs)}><Subtitles size={16} /></IconButton>
-        <IconButton label={muted ? t('Unmute preview') : t('Mute preview')} onClick={() => setMuted(!muted)}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</IconButton>
-        <span className="w-28">
-          <Select<PreviewQuality> value={quality} testId="preview-quality" onChange={(v) => setPrefs({ previewQuality: v })} options={[
-            { value: 'auto', label: t('Auto quality') }, { value: 'full', label: t('Full') }, { value: 'half', label: '1/2' }, { value: 'quarter', label: '1/4' },
-          ]} />
-        </span>
-        <IconButton label={t('Full screen preview')} onClick={() => void areaRef.current?.requestFullscreen?.()}><Maximize size={16} /></IconButton>
-        <span className="ml-1 text-[11px] text-faint" title={t('Compositor back end and output size')}>{backend} · {output.width}×{output.height}</span>
+      <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 border-t border-grid bg-panel px-2 py-1" data-testid="transport">
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton label={t('Previous frame')} shortcut="←" onClick={() => step(-1)}><SkipBack size={16} /></IconButton>
+          <IconButton label={playing ? t('Pause') : t('Play')} shortcut="Space" onClick={togglePlay} testId="play"><span>{playing ? <Pause size={18} /> : <Play size={18} />}</span></IconButton>
+          <IconButton label={t('Next frame')} shortcut="→" onClick={() => step(1)}><SkipForward size={16} /></IconButton>
+          <span className="ml-2 shrink-0 whitespace-nowrap tabular-nums text-[12px]" data-testid="time"><span className="text-ink">{formatTime(playhead)}</span><span className="text-muted"> / {formatTime(project.duration)}</span></span>
+          <div className="mx-1.5 h-5 w-px shrink-0 bg-grid" />
+          <EditTools />
+        </div>
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <IconButton label={compare ? t('Show after') : t('Compare before/after color')} active={compare} onClick={() => setCompare(!compare)}><SplitSquareHorizontal size={16} /></IconButton>
+          <IconButton label={showSubs ? t('Hide subtitles in preview') : t('Show subtitles in preview')} active={showSubs} onClick={() => setShowSubs(!showSubs)}><Subtitles size={16} /></IconButton>
+          <IconButton label={muted ? t('Unmute preview') : t('Mute preview')} onClick={() => setMuted(!muted)}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</IconButton>
+          <span className="w-28">
+            <Select<PreviewQuality> value={quality} testId="preview-quality" onChange={(v) => setPrefs({ previewQuality: v })} options={[
+              { value: 'auto', label: t('Auto quality') }, { value: 'full', label: t('Full') }, { value: 'half', label: '1/2' }, { value: 'quarter', label: '1/4' },
+            ]} />
+          </span>
+          <IconButton label={t('Full screen preview')} onClick={() => void areaRef.current?.requestFullscreen?.()}><Maximize size={16} /></IconButton>
+          <span className="ml-1 hidden truncate text-[11px] text-faint 2xl:inline" title={t('Compositor back end and output size')}>{backend} · {output.width}×{output.height}</span>
+        </div>
       </div>
     </div>
   );
