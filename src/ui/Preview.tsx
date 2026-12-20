@@ -4,14 +4,14 @@ import { Pause, Play, SkipBack, SkipForward, Subtitles, Volume2, VolumeX, SplitS
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { resizedFontSize, resizedTextBox } from '../core/geometry';
 import { applyStyleForCue, styleFor } from '../core/project';
-import type { Project, VideoClip } from '../core/types';
+import type { Project, SubtitleStyle, VideoClip } from '../core/types';
 import { PreviewPlayer, type PreviewQuality } from '../engine/player';
 import { projectSize } from '../engine/scene';
 import { fontRequests, type CueBox } from '../engine/subtitleRenderer';
 import { ensureFonts } from '../engine/fonts';
 import { formatTime, t } from '../i18n';
 import { resolverFor, useEditor, mediaForPath } from '../state/store';
-import { currentPlayheadMs, emitPlayhead, playerRef, step, subscribePlayhead, togglePlay } from './playerBridge';
+import { currentPlayheadMs, emitPlayhead, playerRef, previewProject, step, subscribePlayhead, togglePlay } from './playerBridge';
 import { IconButton, Select } from './primitives';
 import { EditTools } from './Toolbar';
 
@@ -171,11 +171,11 @@ export function Preview() {
 
 function SubtitleBox({ box, k, renderW, renderH, selected }: { box: CueBox; k: number; renderW: number; renderH: number; selected: boolean }) {
   const apply = useEditor((s) => s.apply);
-  const [ghost, setGhost] = useState<{ dx: number; dy: number; dw: number; dl: number; font?: number } | null>(null);
+  const [dragFont, setDragFont] = useState<number | null>(null);
   const r = box.rect;
   const style: React.CSSProperties = {
-    left: (r.x + (ghost?.dx ?? 0) + (ghost?.dl ?? 0)) * k, top: (r.y + (ghost?.dy ?? 0)) * k,
-    width: Math.max(8, (r.width + (ghost?.dw ?? 0) - (ghost?.dl ?? 0)) * k), height: r.height * k,
+    left: r.x * k, top: r.y * k,
+    width: Math.max(8, r.width * k), height: r.height * k,
   };
 
   const begin = (e: React.PointerEvent, kind: 'move' | 'left' | 'right' | 'corner') => {
@@ -189,40 +189,53 @@ function SubtitleBox({ box, k, renderW, renderH, selected }: { box: CueBox; k: n
     const target = e.currentTarget as HTMLElement;
     target.setPointerCapture(e.pointerId);
     const st = styleFor(s.project, cue);
-    const center = { x: (r.x + r.width / 2) * k, y: (r.y + r.height / 2) * k };
-    const handle = { x: (r.x + r.width) * k, y: (r.y + r.height) * k };
+    const baseRect = { ...r };
+    const center = { x: (baseRect.x + baseRect.width / 2) * k, y: (baseRect.y + baseRect.height / 2) * k };
+    const handle = { x: (baseRect.x + baseRect.width) * k, y: (baseRect.y + baseRect.height) * k };
+    // Box in bottom-up coordinates for the native helper.
+    const bottomUp = { x: baseRect.x, y: renderH - baseRect.y - baseRect.height, width: baseRect.width, height: baseRect.height };
     let last = { dx: 0, dy: 0 };
-    const move = (ev: PointerEvent) => {
-      const dx = (ev.clientX - startX) / k, dy = (ev.clientY - startY) / k;
-      last = { dx, dy };
-      if (kind === 'move') setGhost({ dx, dy, dw: 0, dl: 0 });
-      else if (kind === 'right') setGhost({ dx: 0, dy: 0, dw: dx, dl: 0 });
-      else if (kind === 'left') setGhost({ dx: 0, dy: 0, dw: 0, dl: dx });
-      else setGhost({ dx: 0, dy: 0, dw: 0, dl: 0, font: resizedFontSize(st.size, center, handle, { x: handle.x + (ev.clientX - startX), y: handle.y + (ev.clientY - startY) }) });
-    };
-    const up = () => {
-      target.removeEventListener('pointermove', move);
-      target.removeEventListener('pointerup', up);
-      setGhost(null);
-      const { dx, dy } = last;
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+    let lastNext: SubtitleStyle | null = null;
+    const computeNext = (dx: number, dy: number): SubtitleStyle => {
       const next = { ...st };
       if (kind === 'move') {
         next.x = Math.min(1, Math.max(0, st.x + dx / renderW));
         next.y = Math.min(1, Math.max(0, st.y - dy / renderH));
       } else if (kind === 'left' || kind === 'right') {
-        // Box in bottom-up coordinates for the native helper.
-        const bottomUp = { x: r.x, y: renderH - r.y - r.height, width: r.width, height: r.height };
         const resized = resizedTextBox(bottomUp, dx, kind === 'left', renderW);
         next.width = Math.min(1, Math.max(0.1, resized.width / renderW));
         next.x = Math.min(1, Math.max(0, (resized.x + resized.width / 2) / renderW));
       } else {
         next.size = Math.round(resizedFontSize(st.size, center, handle, { x: handle.x + dx * k, y: handle.y + dy * k }));
       }
-      apply((p) => applyStyleForCue(p, next, cue));
+      return next;
     };
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / k, dy = (ev.clientY - startY) / k;
+      last = { dx, dy };
+      const next = computeNext(dx, dy);
+      lastNext = next;
+      previewProject(applyStyleForCue(useEditor.getState().project, next, cue));
+      if (kind === 'corner') setDragFont(next.size);
+    };
+    const finish = (commit: boolean) => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onCancel);
+      setDragFont(null);
+      const { dx, dy } = last;
+      if (!commit || !lastNext || (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5)) {
+        previewProject(useEditor.getState().project);
+        return;
+      }
+      const committed = lastNext;
+      apply((p) => applyStyleForCue(p, committed, cue));
+    };
+    const onUp = () => finish(true);
+    const onCancel = () => finish(false);
     target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onCancel);
   };
 
   return (
@@ -234,7 +247,7 @@ function SubtitleBox({ box, k, renderW, renderH, selected }: { box: CueBox; k: n
         <span className="absolute -right-1 top-1/2 h-4 w-2 -translate-y-1/2 cursor-ew-resize rounded-sm bg-accent" onPointerDown={(e) => begin(e, 'right')} />
         <span className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full border border-black bg-accent" title={t('Drag to change the font size')} onPointerDown={(e) => begin(e, 'corner')} />
       </>}
-      {ghost?.font !== undefined && <span className="absolute -top-6 right-0 rounded bg-black/80 px-1 text-[11px]">{Math.round(ghost.font)} pt</span>}
+      {dragFont !== null && <span className="absolute -top-6 right-0 rounded bg-black/80 px-1 text-[11px]">{dragFont} pt</span>}
     </div>
   );
 }

@@ -36,17 +36,24 @@ export function Row({ label, children, hint }: { label: string; children: ReactN
   );
 }
 
-/** Slider + numeric field; commits on release (one undo step per drag). */
-export function SliderField({ value, min, max, step = 0.01, onChange, format = (v) => v.toFixed(2), testId }: {
-  value: number; min: number; max: number; step?: number; onChange: (v: number) => void; format?: (v: number) => string; testId?: string;
+/** Slider + numeric field; optionally live-previews while dragging and commits on release (one undo step per drag). */
+export function SliderField({ value, min, max, step = 0.01, onChange, onPreview, format = (v) => v.toFixed(2), testId }: {
+  value: number; min: number; max: number; step?: number; onChange: (v: number) => void; onPreview?: (v: number) => void; format?: (v: number) => string; testId?: string;
 }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
-  const commit = (v: number) => { const c = Math.min(max, Math.max(min, v)); if (c !== value) onChange(c); };
+  const commit = (v: number) => {
+    const c = Math.min(max, Math.max(min, v));
+    if (c !== value) onChange(c);
+    else onPreview?.(value);
+  };
   return (
     <>
       <input type="range" min={min} max={max} step={step} value={draft} data-testid={testId}
-        onChange={(e) => setDraft(Number(e.target.value))} onPointerUp={() => commit(draft)} onKeyUp={() => commit(draft)} onBlur={() => commit(draft)} />
+        onChange={(e) => { const v = Number(e.target.value); setDraft(v); onPreview?.(v); }}
+        onPointerUp={(e) => commit(Number(e.currentTarget.value))}
+        onKeyUp={(e) => commit(Number(e.currentTarget.value))}
+        onBlur={(e) => commit(Number(e.currentTarget.value))} />
       <span className="w-12 shrink-0 text-right tabular-nums text-muted">{format(draft)}</span>
     </>
   );

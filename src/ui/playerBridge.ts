@@ -1,5 +1,6 @@
 // Connects UI controls to the single preview player instance.
 // Provides a zero-React-re-render 60 Hz playhead pub/sub channel for the Preview timecode & Timeline playhead.
+import type { Project } from '../core/types';
 import type { PreviewPlayer } from '../engine/player';
 import { getLivePlayhead, setLivePlayhead, useEditor } from '../state/store';
 
@@ -48,6 +49,7 @@ export function scrubEnd() {
 
 export function togglePlay() { playerRef.current?.toggle(); }
 export function pause() { playerRef.current?.pause(); }
+export function previewProject(p: Project) { playerRef.current?.previewProject(p); }
 
 /** One frame at the project's preview rate (30 fps unless the project sets another). */
 export function frameMs(): number {

@@ -126,6 +126,13 @@ export class PreviewPlayer {
     }
   }
 
+  /** Live-preview a draft project (e.g. while dragging a style slider or subtitle handle) without pruning decoders or resetting audio. */
+  previewProject(p: Project) {
+    if (this.project === p) return;
+    this.project = p;
+    this.invalidate();
+  }
+
   setOutputSize(width: number, height: number) {
     if (this.outputSize.width === width && this.outputSize.height === height) return;
     this.outputSize = { width, height };

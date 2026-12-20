@@ -18,7 +18,7 @@ import { formatTime, t, tc } from '../i18n';
 import { splitCue, updateCue } from '../state/actions';
 import { useEditor } from '../state/store';
 import { detectBeats, normalizeGain, peakOf } from '../media/analysis';
-import { currentPlayheadMs, subscribePlayhead } from './playerBridge';
+import { currentPlayheadMs, previewProject, subscribePlayhead } from './playerBridge';
 import { ColorField, IconButton, NumberField, Row, Section, Select, SliderField, Toggle } from './primitives';
 
 const reviewLabel = (code: string) => ({
@@ -64,7 +64,11 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
   const [retranslating, setRetranslating] = useState(false);
   useEffect(() => setText(cue.text), [cue.id, cue.text]);
   const style = styleFor(project, cue);
-  const setStyle = (patch: Partial<SubtitleStyle>) => apply((p) => applyStyleForCue(p, { ...style, ...patch }, cue));
+  const setStyle = (patch: Partial<SubtitleStyle>) => apply((p) => applyStyleForCue(p, { ...styleFor(p, cue), ...patch }, cue));
+  const previewStyle = (patch: Partial<SubtitleStyle>) => {
+    const p = useEditor.getState().project;
+    previewProject(applyStyleForCue(p, { ...styleFor(p, cue), ...patch }, cue));
+  };
   const lang = { fr: t('French'), zh: t('Chinese'), en: t('English') }[cue.language];
   const commitText = () => { const v = text.replace(/\r/g, ''); if (v.trim() && v !== cue.text) updateCue(cue.id, { text: v }); else setText(cue.text); };
   return (
@@ -94,7 +98,7 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
           }}>{retranslating ? t('Translating…') : t('Retranslate from source')}</button>
         )}
       </Section>
-      <StyleEditor style={style} onChange={setStyle} onReset={() => apply((p) => applyStyleForCue(p, cue.trackID ? { ...standardStyle('en'), y: 0.8 } : standardStyle(cue.language), cue))}
+      <StyleEditor style={style} onChange={setStyle} onPreview={previewStyle} onReset={() => apply((p) => applyStyleForCue(p, cue.trackID ? { ...standardStyle('en'), y: 0.8 } : standardStyle(cue.language), cue))}
         note={cue.trackID ? t('Applies to every clip of this text track.') : t('Applies to every {0} subtitle.', lang)} />
       {!cue.trackID && (cue.language === 'fr' || cue.language === 'zh') && (
         <div className="px-3 pb-2">
@@ -106,7 +110,7 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
   );
 }
 
-export function StyleEditor({ style: s, onChange, onReset, note }: { style: SubtitleStyle; onChange: (p: Partial<SubtitleStyle>) => void; onReset: () => void; note: string }) {
+export function StyleEditor({ style: s, onChange, onPreview, onReset, note }: { style: SubtitleStyle; onChange: (p: Partial<SubtitleStyle>) => void; onPreview?: (p: Partial<SubtitleStyle>) => void; onReset: () => void; note: string }) {
   return (
     <Section title={t('Style')} actions={<IconButton label={t('Reset style')} onClick={onReset}><RotateCcw size={14} /></IconButton>}>
       <p className="mb-1 text-[11px] text-muted">{note}</p>
@@ -114,32 +118,32 @@ export function StyleEditor({ style: s, onChange, onReset, note }: { style: Subt
         <Select value={FONT_CHOICES.some((f) => f.value === s.font) ? s.font : '__other'} testId="style-font" onChange={(v) => v !== '__other' && onChange({ font: v })}
           options={[...FONT_CHOICES, ...(FONT_CHOICES.some((f) => f.value === s.font) ? [] : [{ value: '__other', label: `${s.font} → ${t('bundled font')}` }])]} />
       </Row>
-      <Row label={t('Size')}><SliderField value={s.size} min={10} max={200} step={1} format={(v) => `${Math.round(v)}`} testId="style-size" onChange={(v) => onChange({ size: Math.round(v) })} /></Row>
+      <Row label={t('Size')}><SliderField value={s.size} min={10} max={200} step={1} format={(v) => `${Math.round(v)}`} testId="style-size" onChange={(v) => onChange({ size: Math.round(v) })} onPreview={onPreview ? (v) => onPreview({ size: Math.round(v) }) : undefined} /></Row>
       <Row label={t('Weight')}>
         <Toggle label={t('Bold')} checked={s.bold ?? false} onChange={(v) => onChange({ bold: v || undefined })} />
         <Toggle label={t('Italic')} checked={s.italic ?? false} onChange={(v) => onChange({ italic: v || undefined })} />
       </Row>
       <Row label={t('Color')}><ColorField value={s.color} testId="style-color" onChange={(c) => onChange({ color: c })} /></Row>
       <Row label={t('Outline')}><ColorField value={s.outline} onChange={(c) => onChange({ outline: c })} /></Row>
-      <Row label={t('Outline width')}><SliderField value={s.outlineWidth} min={0} max={20} step={0.5} format={(v) => v.toFixed(1)} onChange={(v) => onChange({ outlineWidth: v })} /></Row>
+      <Row label={t('Outline width')}><SliderField value={s.outlineWidth} min={0} max={20} step={0.5} format={(v) => v.toFixed(1)} onChange={(v) => onChange({ outlineWidth: v })} onPreview={onPreview ? (v) => onPreview({ outlineWidth: v }) : undefined} /></Row>
       <Row label={t('Background')}><ColorField value={s.background} onChange={(c) => onChange({ background: c })} /></Row>
       <Row label={t('Readability')} hint={t('Adds a contrasting outline and shadow to light text without a background')}>
         <Toggle label={t('Automatic outline and shadow')} checked={s.readability ?? true} onChange={(v) => onChange({ readability: v ? undefined : false })} />
       </Row>
-      <Row label={t('Shadow')}><SliderField value={s.shadow ?? 0} min={0} max={1} onChange={(v) => onChange({ shadow: v || undefined })} /></Row>
-      <Row label={t('Opacity')}><SliderField value={s.opacity ?? 1} min={0} max={1} onChange={(v) => onChange({ opacity: v >= 0.999 ? undefined : v })} /></Row>
+      <Row label={t('Shadow')}><SliderField value={s.shadow ?? 0} min={0} max={1} onChange={(v) => onChange({ shadow: v || undefined })} onPreview={onPreview ? (v) => onPreview({ shadow: v || undefined }) : undefined} /></Row>
+      <Row label={t('Opacity')}><SliderField value={s.opacity ?? 1} min={0} max={1} onChange={(v) => onChange({ opacity: v >= 0.999 ? undefined : v })} onPreview={onPreview ? (v) => onPreview({ opacity: v >= 0.999 ? undefined : v }) : undefined} /></Row>
       <Row label={t('Alignment')}>
         <Select value={s.alignment ?? 'center'} onChange={(v) => onChange({ alignment: v === 'center' ? undefined : v })} options={[{ value: 'left', label: t('Left') }, { value: 'center', label: t('Center') }, { value: 'right', label: t('Right') }]} />
       </Row>
-      <Row label={t('Horizontal')}><SliderField value={s.x} min={0} max={1} onChange={(v) => onChange({ x: v })} /></Row>
-      <Row label={t('Vertical')}><SliderField value={s.y} min={0} max={1} testId="style-y" onChange={(v) => onChange({ y: v })} /></Row>
+      <Row label={t('Horizontal')}><SliderField value={s.x} min={0} max={1} onChange={(v) => onChange({ x: v })} onPreview={onPreview ? (v) => onPreview({ x: v }) : undefined} /></Row>
+      <Row label={t('Vertical')}><SliderField value={s.y} min={0} max={1} testId="style-y" onChange={(v) => onChange({ y: v })} onPreview={onPreview ? (v) => onPreview({ y: v }) : undefined} /></Row>
       <Row label={t('Box width')}>
         <Toggle label={t('Auto')} checked={s.width === undefined} onChange={(v) => onChange({ width: v ? undefined : 0.9 })} />
-        {s.width !== undefined && <SliderField value={s.width} min={0.1} max={1} onChange={(v) => onChange({ width: v })} />}
+        {s.width !== undefined && <SliderField value={s.width} min={0.1} max={1} onChange={(v) => onChange({ width: v })} onPreview={onPreview ? (v) => onPreview({ width: v }) : undefined} />}
       </Row>
-      <Row label={t('Line spacing')}><SliderField value={s.lineSpacing ?? 0} min={-0.3} max={1.5} onChange={(v) => onChange({ lineSpacing: v || undefined })} /></Row>
-      <Row label={t('Letter spacing')}><SliderField value={s.letterSpacing ?? 0} min={-5} max={30} step={0.5} format={(v) => v.toFixed(1)} onChange={(v) => onChange({ letterSpacing: v || undefined })} /></Row>
-      <Row label={t('Safe margin')}><SliderField value={s.safeMargin ?? 0} min={0} max={0.2} onChange={(v) => onChange({ safeMargin: v || undefined })} /></Row>
+      <Row label={t('Line spacing')}><SliderField value={s.lineSpacing ?? 0} min={-0.3} max={1.5} onChange={(v) => onChange({ lineSpacing: v || undefined })} onPreview={onPreview ? (v) => onPreview({ lineSpacing: v || undefined }) : undefined} /></Row>
+      <Row label={t('Letter spacing')}><SliderField value={s.letterSpacing ?? 0} min={-5} max={30} step={0.5} format={(v) => v.toFixed(1)} onChange={(v) => onChange({ letterSpacing: v || undefined })} onPreview={onPreview ? (v) => onPreview({ letterSpacing: v || undefined }) : undefined} /></Row>
+      <Row label={t('Safe margin')}><SliderField value={s.safeMargin ?? 0} min={0} max={0.2} onChange={(v) => onChange({ safeMargin: v || undefined })} onPreview={onPreview ? (v) => onPreview({ safeMargin: v || undefined }) : undefined} /></Row>
       <Row label={t('Effect')}>
         <Select value={s.effect ?? 'none'} testId="style-effect" onChange={(v) => onChange(v === 'none' ? { effect: undefined, effectColor: undefined } : { effect: v as SubtitleStyle['effect'], effectColor: s.effectColor ?? effectDefaultColor(v as NonNullable<SubtitleStyle['effect']>) })}
           options={[{ value: 'none', label: t('None') }, ...SUBTITLE_EFFECTS.map((e) => ({ value: e, label: tc(EFFECT_TITLE_KEYS[e]) }))]} />
