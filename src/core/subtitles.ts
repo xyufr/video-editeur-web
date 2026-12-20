@@ -205,6 +205,149 @@ export function mergeTranslationsSkippingEmpty(translations: Translation[], sour
   return { cues, skipped: source.length - cues.length };
 }
 
+// ---------------- sentence grouping for machine translation ----------------
+
+/**
+ * Whisper cuts cues mid-sentence ("et puis avec la main on" / "se contamine."), and a small translation
+ * model translates such fragments badly. Consecutive cues are therefore translated as one sentence and the
+ * translation is split back across them (see `splitTranslation`).
+ */
+export interface TranslationGroup { indices: number[]; text: string }
+
+export interface GroupingOptions {
+  /** Most cues in one group. */
+  maxCues?: number;
+  /** Most source characters in one group. */
+  maxChars?: number;
+  /** A silence longer than this (ms) between two cues ends the group. */
+  maxGap?: number;
+}
+
+const ENDS_SENTENCE = /[.?!。？！…]["'»”’)\]）」』]*$/u;
+const HAN = /\p{Script=Han}/u;
+
+/** Joins cue texts as one sentence: a space between Latin words, nothing (or a comma) between Chinese ones. */
+function joinCueTexts(texts: string[]): string {
+  let out = '';
+  for (const raw of texts) {
+    const t = raw.replace(/\s+/g, ' ').trim();
+    if (!t) continue;
+    if (!out) { out = t; continue; }
+    const prev = out[out.length - 1], next = t[0];
+    if (HAN.test(prev) && HAN.test(next)) out += '，' + t; // Chinese cues rarely carry punctuation at the cut
+    else if (HAN.test(prev) || HAN.test(next) || /[，。！？、；：]/u.test(prev)) out += t;
+    else out += ' ' + t;
+  }
+  return out;
+}
+
+/**
+ * Groups consecutive cues (sorted by start) into sentences for translation. A group ends after a cue that ends
+ * a sentence (`.?!。？！…`), at a change of language, at a long silence, or when it would exceed the caps.
+ * Every cue index appears in exactly one group, in order.
+ */
+export function groupCuesForTranslation(cues: Pick<Cue, 'text' | 'start' | 'end' | 'language'>[], options: GroupingOptions = {}): TranslationGroup[] {
+  const { maxCues = 4, maxChars = 220, maxGap = 1500 } = options;
+  const groups: TranslationGroup[] = [];
+  let current: number[] = [];
+  let chars = 0;
+  const flush = () => {
+    if (current.length) groups.push({ indices: current, text: joinCueTexts(current.map((i) => cues[i].text)) });
+    current = []; chars = 0;
+  };
+  cues.forEach((cue, i) => {
+    const length = cue.text.trim().length;
+    const prev = current.length ? cues[current[current.length - 1]] : undefined;
+    if (prev && (prev.language !== cue.language || cue.start - prev.end > maxGap || current.length >= maxCues || chars + length > maxChars)) flush();
+    current.push(i);
+    chars += length;
+    if (ENDS_SENTENCE.test(cue.text.trim())) flush();
+  });
+  flush();
+  return groups;
+}
+
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const BREAK_AFTER = /[.?!。？！…,;:，；：、"'»”’)\]）」』]/u;
+
+/**
+ * Splits a translated sentence into `weights.length` parts whose lengths follow the weights (the source cue
+ * lengths). Cuts prefer punctuation, then spaces; Chinese text may also be cut between words (or, failing
+ * that, characters), Latin words never are. A part is empty only when the text has too few places to cut; empty text gives empty parts.
+ */
+export function splitTranslation(text: string, weights: number[], target: Language): string[] {
+  const n = weights.length;
+  const s = text.trim();
+  if (n === 0) return [];
+  if (n === 1 || !s) return [s, ...Array<string>(n - 1).fill('')].slice(0, n);
+  const chars = Array.from(s);
+  const len = chars.length;
+  const words = target === 'zh' ? wordBoundaries(s) : undefined;
+  // Candidate cut positions (a cut at k starts a new part with chars[k]) and their penalty.
+  const cuts: { at: number; cost: number }[] = [];
+  for (let k = 1; k < len; k++) {
+    const before = chars[k - 1], after = chars[k];
+    if (/\s/u.test(after) || BREAK_AFTER.test(after) && !/["'«“‘([（「『]/u.test(after)) continue; // never start a part with a space or closing punctuation
+    let penalty: number;
+    if (BREAK_AFTER.test(before) || /\s/u.test(before) && k >= 2 && BREAK_AFTER.test(chars[k - 2])) penalty = 0;
+    // The translation model separates Chinese clauses with a space ("病毒主要通过手传播 然后用双手污染").
+    else if (/\s/u.test(before)) penalty = target === 'zh' && k >= 2 && HAN.test(chars[k - 2]) ? 0 : 0.1;
+    else if (target === 'zh' && (HAN.test(before) || HAN.test(after) || !(WORD_CHAR.test(before) && WORD_CHAR.test(after)))) penalty = !words || words.has(k) ? 0.3 : 0.6; // between words, else between characters
+    else continue; // inside a Latin word or number
+    cuts.push({ at: k, cost: penalty });
+  }
+  const total = weights.reduce((a, w) => a + Math.max(1, w), 0);
+  const ideal: number[] = [];
+  let acc = 0;
+  for (let j = 0; j < n - 1; j++) { acc += Math.max(1, weights[j]); ideal.push((acc / total) * len); }
+  const m = cuts.length;
+  const need = n - 1;
+  if (m === 0) return [s, ...Array<string>(n - 1).fill('')];
+  // dp[j][c]: least cost choosing cut j at candidate c (cuts strictly increasing).
+  const used = Math.min(need, m);
+  const cost = (c: number, j: number) => Math.abs(cuts[c].at - ideal[j]) / len + cuts[c].cost;
+  let dp = cuts.map((_, c) => cost(c, 0));
+  const back: number[][] = [];
+  // When there are fewer candidates than cuts, the last parts are left empty.
+  for (let j = 1; j < used; j++) {
+    const next = Array<number>(m).fill(Infinity), from = Array<number>(m).fill(-1);
+    let best = Infinity, bestAt = -1;
+    for (let c = 0; c < m; c++) {
+      if (c > 0 && dp[c - 1] < best) { best = dp[c - 1]; bestAt = c - 1; }
+      if (bestAt >= 0) { next[c] = best + cost(c, j); from[c] = bestAt; }
+    }
+    back.push(from); dp = next;
+  }
+  let c = dp.reduce((bi, v, i) => (v < dp[bi] ? i : bi), 0);
+  const chosen = [c];
+  for (let j = back.length - 1; j >= 0; j--) { c = back[j][c]; chosen.unshift(c); }
+  const positions = [0, ...chosen.map((i) => cuts[i].at), len];
+  const parts: string[] = [];
+  for (let p = 0; p + 1 < positions.length; p++) parts.push(tidyPart(chars.slice(positions[p], positions[p + 1]).join('')));
+  while (parts.length < n) parts.push('');
+  return parts;
+}
+
+/** Word boundaries of Chinese text (code-point offsets), or undefined where `Intl.Segmenter` is missing. */
+function wordBoundaries(text: string): Set<number> | undefined {
+  if (typeof Intl === 'undefined' || !('Segmenter' in Intl)) return undefined;
+  const set = new Set<number>();
+  let at = 0;
+  for (const { segment } of new Intl.Segmenter('zh', { granularity: 'word' }).segment(text)) { at += Array.from(segment).length; set.add(at); }
+  return set;
+}
+
+/** Trims a part and drops a trailing comma (subtitles do not end with one). */
+const tidyPart = (part: string) => part.trim().replace(/[,，、;；]+$/u, '').trim();
+
+/** Maps one translation per group back to one translation per cue (cue ids from `cues`, in group order). */
+export function distributeTranslations(groups: TranslationGroup[], translated: string[], cues: Pick<Cue, 'id' | 'text'>[], target: Language): Translation[] {
+  return groups.flatMap((g, gi) => {
+    const parts = splitTranslation(translated[gi] ?? '', g.indices.map((i) => Array.from(cues[i].text.trim()).length), target);
+    return g.indices.map((i, k) => ({ id: cues[i].id, text: parts[k] ?? '' }));
+  });
+}
+
 // ---------------- Whisper post-processing (from transcribe_srt.py) ----------------
 
 const HALLUCINATION_PATTERNS = [
@@ -223,6 +366,24 @@ export function isHallucination(text: string): boolean {
   if (!rest) return false;
   for (const pattern of HALLUCINATION_PATTERNS) rest = rest.replace(pattern, ' ');
   return rest.replace(/[^\p{L}\p{N}]+/gu, '') === '';
+}
+
+/**
+ * Removes the degenerate output small translation models produce on short or fragmentary input:
+ * runs of dots, repeated punctuation, and a word or phrase repeated in a loop ("病毒 病毒 病毒").
+ * Ordinary text is returned unchanged apart from trimming.
+ */
+export function cleanTranslation(text: string): string {
+  let s = text
+    .replace(/(?:[.。…・·]\s*){4,}/g, '…') // "我........" → "我…"
+    .replace(/([?？!！])(?:\s*[?？!！])+/g, '$1') // "吗???????" → "吗?"
+    .replace(/([。，、,])(?:\s*[。，、,])+/g, '$1'); // "是的。 。 。" → "是的。"
+  // A separate word said 3+ times in a row ("病毒 病毒 病毒", "you, you, you") is kept once.
+  s = s.replace(/(^|[\s,，、])([^\s,，、]+)(?:[\s,，、]+\2){2,}(?=$|[\s,，、])/gu, '$1$2');
+  // A Chinese phrase of 3+ characters repeated back to back ("你需要戴面具,你需要戴面具") is kept once.
+  // Latin text and numbers are left alone ("Mississippi", "1000000").
+  s = s.replace(/((?=\p{P}*\p{Script=Han})[\p{Script=Han}\p{P}]{3,30}?)(?:\s*\1)+/gu, '$1');
+  return s.replace(/\s{2,}/g, ' ').replace(/^[\s,，、。]+|[\s,，、]+$/g, '');
 }
 
 export interface TimedText { start: number; end: number; text: string } // seconds

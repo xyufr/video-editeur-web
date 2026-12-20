@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { MODELS, translationRoute, variantSize, type LangCode, type ModelSpec, type Variant } from '../../ai/catalog';
 import { cancelAi, transcribeProject, translateTexts, type AiProgress } from '../../ai/client';
 import { deleteModel, downloadModel, importModelFiles, modelState, modelStorageBytes, type ModelState } from '../../ai/modelStore';
-import { mergeTranslationsSkippingEmpty, type Translation } from '../../core/subtitles';
+import { distributeTranslations, groupCuesForTranslation, mergeTranslationsSkippingEmpty, type Translation } from '../../core/subtitles';
 import type { Cue } from '../../core/types';
 import { capabilities } from '../../engine/capabilities';
 import { formatBytes, t } from '../../i18n';
@@ -233,8 +233,10 @@ function TranslatePanel({ ready, goModels }: { ready: (id: string, v: Variant) =
     const source = s.project.cues.filter((c) => !c.trackID && c.language === from).sort((a, b) => a.start - b.start);
     job.setBusy(true); job.setError(null); job.setProgress(null); job.started.current = performance.now();
     try {
-      const r = await translateTexts(source.map((c) => c.text), from, to, job.setProgress);
-      const translations: Translation[] = source.map((c, i) => ({ id: c.id, text: r.texts[i] ?? '' }));
+      // Whisper cuts sentences across cues: translate whole sentences, then split each back over its cues.
+      const groups = groupCuesForTranslation(source);
+      const r = await translateTexts(groups.map((g) => g.text), from, to, job.setProgress);
+      const translations: Translation[] = distributeTranslations(groups, r.texts, source, to);
       const merged = mergeTranslationsSkippingEmpty(translations, source, to);
       const cues: Cue[] = merged.cues;
       s.apply((p) => {

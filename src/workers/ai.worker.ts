@@ -5,11 +5,11 @@
 // reaching the network, so nothing is downloaded implicitly. No audio or text ever leaves this worker.
 import { MODELS, modelFileUrl, modelById, type Variant } from '../ai/catalog';
 import { MODEL_CACHE } from '../ai/modelStore';
-import type { TimedText } from '../core/subtitles';
+import { cleanTranslation, type TimedText } from '../core/subtitles';
 
 export type AiRequest =
   | { type: 'transcribe'; id: number; model: string; variant: Variant; audio: Float32Array; offset: number; language: 'fr' | 'en' | 'zh' | 'auto' }
-  | { type: 'translate'; id: number; models: string[]; texts: string[]; batch: number };
+  | { type: 'translate'; id: number; models: string[]; texts: string[] };
 export type AiResponse =
   | { type: 'progress'; id: number; stage: string; done: number; total: number }
   | { type: 'result'; id: number; segments?: TimedText[][]; texts?: string[]; backend: string; language?: 'fr' | 'en' | 'zh' }
@@ -137,15 +137,15 @@ async function translate(r: Extract<AiRequest, { type: 'translate' }>) {
   for (let step = 0; step < r.models.length; step++) {
     const mt = (await getPipeline('translation', r.models[step], 'wasm', r.id)) as Mt;
     const out: string[] = [];
-    for (let i = 0; i < texts.length; i += r.batch) {
-      post({ type: 'progress', id: r.id, stage: `translating ${step + 1}/${r.models.length}`, done: i, total: texts.length });
-      const batch = texts.slice(i, i + r.batch);
+    // One text per call: batching pads short lines to the longest one in the batch, and OPUS-MT then
+    // generates junk for them ("是的,我...,我........"). Repetition controls stop the remaining loops.
+    for (let i = 0; i < texts.length; i++) {
+      if (i % 4 === 0) post({ type: 'progress', id: r.id, stage: `translating ${step + 1}/${r.models.length}`, done: i, total: texts.length });
+      const source = texts[i].trim();
       // Empty inputs are passed through as empty outputs (never invented).
-      const nonEmpty = batch.map((s, k) => [s.trim(), k] as const).filter(([s]) => s !== '');
-      const results = nonEmpty.length ? await mt(nonEmpty.map(([s]) => s), { max_new_tokens: 256 }) : [];
-      const merged = batch.map(() => '');
-      nonEmpty.forEach(([, k], j) => { merged[k] = results[j]?.translation_text?.trim() ?? ''; });
-      out.push(...merged);
+      if (!source) { out.push(''); continue; }
+      const [result] = await mt([source], { max_new_tokens: Math.min(256, 16 + source.length), no_repeat_ngram_size: 3, repetition_penalty: 1.3 });
+      out.push(cleanTranslation(result?.translation_text ?? ''));
     }
     texts = out;
   }

@@ -1,7 +1,7 @@
 // Port of Tests/CoreChecks/main.swift (the native app's behavioural reference) to Vitest.
 import { describe, expect, it } from 'vitest';
 import {
-  activeCues, addingLayer, addingLayerTrack, addingSplitScreen, addingText, aspectFit, allowedRange, analyzeBeats, anchoredBox,
+  activeCues, addingLayer, cleanTranslation, distributeTranslations, groupCuesForTranslation, splitTranslation, addingLayerTrack, addingSplitScreen, addingText, aspectFit, allowedRange, analyzeBeats, anchoredBox,
   applyLanguageStyle, applyStyleForCue, bakeLook, canvasSize, clipDuration, clips, cuttingLayer, cuttingMusic, cuttingToBeat,
   cutPoints, decodeProject, displayedCues, encodeLRC, encodeProject, encodeSRT, enhancesReadability, exportDuration, insertingCopy,
   layerTracks, layers, mapLook, mergeTranslations, mergeTranslationsSkippingEmpty, movingMainClip, newLayer, newMusic, newProject,
@@ -618,3 +618,74 @@ describe('Split screen, canvas and cover', () => {
   });
 });
 
+
+describe('cleanTranslation', () => {
+  it('removes degenerate machine-translation output', () => {
+    expect(cleanTranslation('呃.................................')).toBe('呃…');
+    expect(cleanTranslation('我们是否一直需要它???????????')).toBe('我们是否一直需要它?');
+    expect(cleanTranslation('手机、把手上 病毒 病毒 病毒 病毒 病毒')).toBe('手机、把手上 病毒');
+    expect(cleanTranslation('如果你生病了,你必须戴面具,你需要戴面具,你需要戴面具')).toBe('如果你生病了,你必须戴面具,你需要戴面具');
+    expect(cleanTranslation('是的。 。 。 是的。')).toBe('是的。');
+    expect(cleanTranslation('我们还有一周时间,我...,我...,我...,我...,,,,我们有一个星期。')).toBe('我们还有一周时间,我...,我们有一个星期。');
+  });
+  it('leaves ordinary text alone', () => {
+    for (const s of ['但是呼吸道病毒 我们', 'Uh...', "If you're sick, you'll have to wear a mask.", '非常非常好', '哈哈哈', '谢谢谢谢', 'Mississippi', '1000000 欧元', 'www.example.com'])
+      expect(cleanTranslation(s)).toBe(s);
+  });
+});
+
+describe('Sentence grouping for translation', () => {
+  const fr = (start: number, end: number, text: string) => cueOf('fr', start, end, text);
+
+  it('groups fragments up to the end of a sentence', () => {
+    const cues = [fr(0, 1000, 'Et puis avec la main on'), fr(1000, 2000, 'se contamine.'), fr(2000, 3000, 'Il faut se laver les mains !'), fr(3000, 4000, 'Voilà')];
+    const groups = groupCuesForTranslation(cues);
+    expect(groups.map((g) => g.indices)).toEqual([[0, 1], [2], [3]]);
+    expect(groups[0].text).toBe('Et puis avec la main on se contamine.');
+  });
+  it('ends a group at the caps, a long silence or a change of language', () => {
+    const many = Array.from({ length: 6 }, (_, i) => fr(i * 1000, i * 1000 + 900, `mot${i}`));
+    expect(groupCuesForTranslation(many, { maxCues: 4 }).map((g) => g.indices)).toEqual([[0, 1, 2, 3], [4, 5]]);
+    expect(groupCuesForTranslation([fr(0, 1000, 'a'.repeat(150)), fr(1000, 2000, 'b'.repeat(100))]).map((g) => g.indices)).toEqual([[0], [1]]);
+    expect(groupCuesForTranslation([fr(0, 1000, 'bonjour'), fr(5000, 6000, 'tout le monde')]).map((g) => g.indices)).toEqual([[0], [1]]);
+    expect(groupCuesForTranslation([fr(0, 1000, 'bonjour'), cueOf('en', 1000, 2000, 'hello')]).map((g) => g.indices)).toEqual([[0], [1]]);
+    expect(groupCuesForTranslation([fr(0, 1000, 'Quoi ?»'), fr(1000, 2000, 'rien')]).map((g) => g.indices)).toEqual([[0], [1]]);
+  });
+  it('joins Chinese cues without spaces', () => {
+    expect(groupCuesForTranslation([cueOf('zh', 0, 1000, '我们'), cueOf('zh', 1000, 2000, '走吧')])[0].text).toBe('我们，走吧');
+    expect(groupCuesForTranslation([cueOf('zh', 0, 1000, '你好，'), cueOf('zh', 1000, 2000, '朋友')])[0].text).toBe('你好，朋友');
+  });
+
+  it('splits Chinese at punctuation near the proportional point', () => {
+    expect(splitTranslation('然后用手，我们就会被污染。', [23, 13], 'zh')).toEqual(['然后用手', '我们就会被污染。']);
+  });
+  it('splits Chinese between words when there is no punctuation, never inside a Latin word', () => {
+    expect(splitTranslation('然后我们用手就会被污染了', [1, 1], 'zh')).toEqual(['然后我们用手', '就会被污染了']);
+    expect(splitTranslation('假期前还有一周', [1, 1], 'zh')).toEqual(['假期前', '还有一周']); // not 假期前还|有一周
+    expect(splitTranslation('所以病毒主要通过手传播 然后用双手污染', [58, 36], 'zh')).toEqual(['所以病毒主要通过手传播', '然后用双手污染']);
+    const parts = splitTranslation('我们用COVID测试', [1, 1], 'zh');
+    expect(parts.join('')).toBe('我们用COVID测试');
+    expect(parts.some((p) => /^[A-Z]+$/.test(p) || /[A-Z]$/.test(p) && /^[A-Z]/.test(parts[parts.indexOf(p) + 1] ?? ''))).toBe(false);
+  });
+  it('splits Latin text at word boundaries, preferring punctuation', () => {
+    expect(splitTranslation('And then with the hand, we get contaminated.', [23, 13], 'en')).toEqual(['And then with the hand', 'we get contaminated.']);
+    expect(splitTranslation('one two three four', [1, 1], 'en')).toEqual(['one two', 'three four']);
+    expect(splitTranslation('one two three four', [1, 1, 1, 1], 'en')).toEqual(['one', 'two', 'three', 'four']);
+  });
+  it('never invents text: empty stays empty and too few cut points leave parts empty', () => {
+    expect(splitTranslation('', [3, 4], 'zh')).toEqual(['', '']);
+    expect(splitTranslation('Hello', [3, 4], 'en')).toEqual(['Hello', '']);
+    expect(splitTranslation('Hi there', [1, 1, 1], 'en')).toEqual(['Hi', 'there', '']);
+    expect(splitTranslation(' 你好 ', [5], 'zh')).toEqual(['你好']);
+  });
+
+  it('distributes group translations back to cue ids, keeping timing and links through the merge', () => {
+    const cues = [fr(0, 1000, 'Et puis avec la main on'), fr(1000, 2000, 'se contamine.'), fr(2000, 3000, 'Merci.')];
+    const groups = groupCuesForTranslation(cues);
+    const translations = distributeTranslations(groups, ['然后用手，我们就会被污染。', ''], cues, 'zh');
+    expect(translations).toEqual([{ id: cues[0].id, text: '然后用手' }, { id: cues[1].id, text: '我们就会被污染。' }, { id: cues[2].id, text: '' }]);
+    const merged = mergeTranslationsSkippingEmpty(translations, cues, 'zh');
+    expect(merged.skipped).toBe(1);
+    expect(merged.cues.map((c) => [c.start, c.end, c.sourceID, c.text])).toEqual([[0, 1000, cues[0].id, '然后用手'], [1000, 2000, cues[1].id, '我们就会被污染。']]);
+  });
+});

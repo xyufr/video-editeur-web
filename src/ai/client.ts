@@ -112,7 +112,7 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
 export async function translateTexts(texts: string[], from: LangCode, to: LangCode, onProgress: (p: AiProgress) => void): Promise<{ texts: string[]; route: string[]; backend: string }> {
   const route = translationRoute(from, to);
   const w = worker('wasm');
-  const r = await w.call({ type: 'translate', models: route.map((m) => m.id), texts: texts.map((t) => t.replace(/\s*\n\s*/g, ' ')), batch: 8 },
+  const r = await w.call({ type: 'translate', models: route.map((m) => m.id), texts: texts.map((t) => t.replace(/\s*\n\s*/g, ' ')) },
     (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'translating', done: pr.done, total: pr.total, detail: pr.stage }));
   return { texts: r.texts ?? [], route: route.map((m) => m.id), backend: r.backend };
 }
