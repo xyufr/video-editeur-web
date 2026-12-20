@@ -123,7 +123,7 @@ export function Preview() {
           {compare && <div className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px]">{t('Before (no color grading)')}</div>}
         </div>
         {project.duration === 0 && (
-          <div className="absolute inset-0 flex items-center justify-center text-center text-muted">
+          <div className="absolute inset-0 flex items-center justify-center bg-panel2 text-center text-muted" data-testid="preview-empty">
             <div><p className="text-[15px] text-ink">{t('Import a video, audio or image to start')}</p><p className="mt-1">{t('Files stay on this device. Nothing is uploaded.')}</p></div>
           </div>
         )}

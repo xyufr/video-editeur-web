@@ -40,7 +40,7 @@ export function SettingsDialog() {
           </button>
         ))}
       </div>
-      <div className="max-h-[60vh] overflow-y-auto">
+      <div className="max-h-[60vh] overflow-y-auto pb-8">
         {tab === 'general' && <>
           <Row label={t('Appearance')}><Select value={prefs.theme} testId="settings-theme" onChange={(v) => setPrefs({ theme: v })} options={THEMES.map((th) => ({ value: th, label: { light: t('Light'), sunny: t('Sunny'), dark: t('Dark') }[th] }))} /></Row>
           <Row label={t('Language')}><Select value={prefs.lang} testId="settings-lang" onChange={(v) => setPrefs({ lang: v })} options={LANGS.map((l) => ({ value: l.id, label: l.label }))} /></Row>
