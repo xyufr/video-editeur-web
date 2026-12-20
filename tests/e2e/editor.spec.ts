@@ -79,6 +79,35 @@ test('appearance: light, sunny and dark themes apply at once and persist', async
   await expect.poll(brightness).toBeLessThan(60);
 });
 
+test('drag media onto the timeline: drop zone creates a video track, main track appends', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'clip.webm');
+  // Importing onto an empty timeline puts both on the main track.
+  let s = await state(page);
+  expect(s.project.videoClips?.length).toBe(2);
+  const media = page.locator('[data-testid="media-item"][data-name="clip.webm"]');
+  const canvas = page.getByTestId('timeline-canvas');
+  const at = async (rowKey: string, ms: number) => {
+    const box = (await canvas.boundingBox())!;
+    const row = (await page.getByTestId(`track-${rowKey}`).boundingBox())!;
+    const pxPerMs = Number(await canvas.getAttribute('data-px-per-ms'));
+    const scroll = Number(await canvas.getAttribute('data-scroll-ms'));
+    return { x: (ms - scroll) * pxPerMs, y: row.y + row.height / 2 - box.y };
+  };
+  // Drop zone → new video track starting where the media is dropped.
+  await media.dragTo(canvas, { targetPosition: await at('drop', 2000) });
+  s = await state(page);
+  const layers = (s.project as { videoLayers?: { start: number; clip: { path: string } }[] }).videoLayers ?? [];
+  expect(layers.length).toBe(1);
+  expect(layers[0].clip.path).toMatch(/clip\.webm$/);
+  expect(Math.abs(layers[0].start - 2000)).toBeLessThan(150);
+  await expect(page.getByTestId('track-drop')).toBeAttached();
+  // Main track → appended to it.
+  await media.dragTo(canvas, { targetPosition: await at('main', 1000) });
+  s = await state(page);
+  expect(s.project.videoClips?.map((c) => c.path.split('/').pop())).toEqual(['landscape.mp4', 'clip.webm', 'clip.webm']);
+});
+
 test('trim the end of a clip by dragging its edge', async ({ page }) => {
   await openApp(page);
   await importFiles(page, 'landscape.mp4');
@@ -100,6 +129,32 @@ test('reorder clips by dragging on the main track', async ({ page }) => {
   await dragTimeline(page, 'main', 3000, total - 200);
   const after = (await state(page)).project.videoClips!.map((c) => c.path.split('/').pop());
   expect(after).toEqual(['clip.webm', 'landscape.mp4']);
+});
+
+test('after a split, a main-track clip can be dragged along the track and to another track', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await seekRuler(page, 3000);
+  await clickTimeline(page, 'main', 1000);
+  await page.keyboard.press('s');
+  let s = await state(page);
+  expect(s.project.videoClips?.length).toBe(2);
+  const total = s.project.duration;
+  // Along the main track: the second piece moves right by 1 s and leaves a gap.
+  await dragTimeline(page, 'main', 4500, 5500);
+  s = await state(page);
+  expect(s.project.videoClips?.length).toBe(2);
+  expect(Math.abs(s.project.duration - (total + 1000))).toBeLessThan(150);
+  // Down onto the drop zone: it becomes a new video track at the same time.
+  await dragTimeline(page, 'main', 5500, 5500, 'drop');
+  s = await state(page);
+  const layers = (s.project as { videoLayers?: { start: number }[] }).videoLayers ?? [];
+  expect(s.project.videoClips?.length).toBe(1);
+  expect(layers.length).toBe(1);
+  expect(Math.abs(layers[0].start - 4000)).toBeLessThan(150);
+  // Undo puts it back on the main track.
+  await page.keyboard.press('ControlOrMeta+z');
+  expect((await state(page)).project.videoClips?.length).toBe(2);
 });
 
 test('music: added on its own lane, beat detection finds ~120 BPM', async ({ page }) => {

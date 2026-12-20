@@ -7,15 +7,16 @@ import { displaySourceTime } from '../../core/clipSpeed';
 import { replacingClips } from '../../core/editing';
 import { movingLayerTrack, removingLayerTrack, settingLayerTrackFlags } from '../../core/layers';
 import { replacingMusic } from '../../core/music';
-import { clips, layers, music, removingSubtitleLanguage, setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
+import { clips, layerTrackId, layers, music, removingSubtitleLanguage, setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
 import { t, formatTime } from '../../i18n';
 import { confirmDialog } from '../ConfirmDialog';
 import { latestWaveform, thumbnails, waveformFor, PEAKS } from '../../media/analysis';
-import { deleteSelection, duplicateSelection, splitAtPlayhead, addSubtitle, mergeCues } from '../../state/actions';
+import { deleteSelection, duplicateSelection, dropMedia, splitAtPlayhead, addSubtitle, mergeCues } from '../../state/actions';
 import { mediaForPath, useEditor, type MediaItem } from '../../state/store';
 import { seek } from '../playerBridge';
 import { IconButton } from '../primitives';
-import { buildRows, dragPreview, rowItems, snapPoints, RULER_H, type DragMode, type Item, type Row } from './model';
+import type { TrackDestination } from '../../core/layers';
+import { buildRows, dragPreview, rowItems, snapPoints, MEDIA_DRAG_TYPE, RULER_H, type DragMode, type Item, type Row } from './model';
 import type { Project } from '../../core/types';
 
 const HEADER_W = 196;
@@ -54,6 +55,7 @@ export function Timeline() {
   const [scrollY, setScrollY] = useState(0);
   const [drag, setDrag] = useState<DragState | null>(null);
   const [tick, setTick] = useState(0);
+  const [dropKey, setDropKey] = useState<string | null>(null); // row under media being dragged from the library
   const menuTarget = useRef<Item | null>(null);
   const fitted = useRef(false);
 
@@ -62,6 +64,8 @@ export function Timeline() {
   const theme = useEditor((s) => s.prefs.theme);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- labels depend on the interface language
   const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown, lang]);
+  // Rows of the committed project (not the drag preview), for choosing the track a clip is dragged to.
+  const baseRows = useMemo(() => { const r = buildRows(project, { main: '', music: '', layer: () => '' }); let y = RULER_H; return { rows: r, tops: r.map((row) => { const top = y; y += row.height + 2; return top; }) }; }, [project]);
   const rowTops = useMemo(() => { let y = RULER_H; return rows.map((r) => { const top = y; y += r.height + 2; return top; }); }, [rows]);
   const contentHeight = rowTops.length ? rowTops[rowTops.length - 1] + rows[rows.length - 1].height + 8 : RULER_H;
   const pxPerMs = pxPerSec / 1000;
@@ -127,6 +131,21 @@ export function Timeline() {
       if (top > H || top + row.height < RULER_H) return;
       g.fillStyle = ri % 2 ? pal.rowAlt : pal.row;
       g.fillRect(0, top, W, row.height);
+      if (row.kind === 'drop') {
+        const hot = dropKey === row.key;
+        const x = Math.max(4, xOf(0)), y = top + 4, w = W - 8 - x, h = row.height - 8;
+        if (w > 20) {
+          g.save();
+          g.beginPath(); g.roundRect(x, y, w, h, 6);
+          g.fillStyle = hot ? pal.select : pal.tick; g.globalAlpha = hot ? 0.16 : 0.12; g.fill(); g.globalAlpha = 1;
+          g.setLineDash([5, 4]); g.lineWidth = 1; g.strokeStyle = hot ? pal.select : pal.tick; g.stroke();
+          g.fillStyle = hot ? pal.select : pal.label; g.font = '12px "VE Noto Sans", "VE Noto Sans SC", sans-serif'; g.textBaseline = 'middle';
+          g.fillText(t('Drop video here to create a video track'), x + 12, y + h / 2, Math.max(0, w - 24));
+          g.restore();
+        }
+        return;
+      }
+      if (dropKey === row.key) { g.save(); g.strokeStyle = pal.select; g.lineWidth = 2; g.strokeRect(1, top + 1, W - 2, row.height - 2); g.restore(); }
       if (row.locked) {
         g.save(); g.strokeStyle = pal.hatch;
         for (let x = -row.height; x < W; x += 10) { g.beginPath(); g.moveTo(x, top + row.height); g.lineTo(x + row.height, top); g.stroke(); }
@@ -194,7 +213,7 @@ export function Timeline() {
     g.fillStyle = pal.playhead; g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 9); g.closePath(); g.fill();
   // drawClip/drawWave are plain helpers recreated each render; they only read values listed here.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, rows, rowTops, size, scroll, scrollY, pxPerMs, playhead, selection, media, drag, tick, inPoint, outPoint, xOf, msOf, theme]);
+  }, [shown, rows, rowTops, size, scroll, scrollY, pxPerMs, playhead, selection, media, drag, tick, inPoint, outPoint, xOf, msOf, theme, dropKey]);
 
   // ---------------------------------------------------------------- hit testing & dragging
   const hit = (x: number, y: number): { row?: Row; item?: Item; edge?: 'start' | 'end' } => {
@@ -255,6 +274,16 @@ export function Timeline() {
     } else if (drag.mode === 'trim-start') delta = snap(it.start + delta, it.id) - it.start;
     else delta = snap(it.end + delta, it.id) - it.end;
     let lane: number | undefined;
+    let destination: TrackDestination | undefined;
+    if (it.kind === 'clip' && drag.mode === 'move') {
+      // Target track from the rows before the drag: the preview can add a row and shift those under the pointer.
+      const yy = y + scrollY;
+      const target = baseRows.rows.find((r, i) => yy >= baseRows.tops[i] && yy < baseRows.tops[i] + r.height + 2);
+      destination = target?.kind === 'drop' ? { kind: 'newTrack' } : target?.kind === 'layer' ? { kind: 'track', id: target.trackId } : target?.kind === 'main' ? { kind: 'main' } : undefined;
+      const own = it.layer ? target?.kind === 'layer' && target.trackId === layerTrackId(it.layer) : target?.kind === 'main';
+      const key = target && destination && !own ? target.key : null;
+      if (key !== dropKey) setDropKey(key);
+    }
     if (it.kind === 'music') {
       const yy = y + scrollY;
       const ri = rows.findIndex((r, i) => r.kind === 'music' && yy >= rowTops[i] && yy < rowTops[i] + r.height + 2);
@@ -262,7 +291,7 @@ export function Timeline() {
       lane = row?.kind === 'music' ? row.lane : (it.music.lane ?? 0);
     }
     try {
-      const preview = dragPreview(project, it, drag.mode, delta, lane, it.kind === 'clip' && !it.layer ? msOf(x) : undefined);
+      const preview = dragPreview(project, it, drag.mode, delta, lane, it.kind === 'clip' && !it.layer ? msOf(x) : undefined, destination);
       setDrag({ ...drag, preview, error: false, lane, moved: true });
     } catch {
       setDrag({ ...drag, error: true, moved: true });
@@ -275,6 +304,7 @@ export function Timeline() {
       apply(() => next);
     }
     setDrag(null);
+    setDropKey(null);
   };
 
   const onWheel = (e: React.WheelEvent) => {
@@ -291,6 +321,28 @@ export function Timeline() {
     }
   };
 
+  // Media dragged from the library: highlight the row under the pointer, then add the media where it is dropped.
+  const dropRow = (e: React.DragEvent) => {
+    const y = e.clientY - e.currentTarget.getBoundingClientRect().top + scrollY;
+    return rows.find((r, i) => y >= rowTops[i] && y < rowTops[i] + r.height + 2);
+  };
+  const onDragOver = (e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes(MEDIA_DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const key = dropRow(e)?.key ?? 'drop';
+    if (key !== dropKey) setDropKey(key);
+  };
+  const onDrop = (e: React.DragEvent) => {
+    const id = e.dataTransfer.getData(MEDIA_DRAG_TYPE);
+    setDropKey(null);
+    if (!id) return;
+    e.preventDefault();
+    const row = dropRow(e);
+    const at = msOf(e.clientX - e.currentTarget.getBoundingClientRect().left);
+    dropMedia(id, row?.kind === 'main' ? 'main' : row?.kind === 'music' ? 'music' : 'track', at);
+  };
+
   const zoomFit = () => { setPxPerSec(Math.max(1, Math.min(400, ((size.width - 40) / Math.max(1000, project.duration)) * 1000))); setScroll(0); };
 
   return (
@@ -299,9 +351,10 @@ export function Timeline() {
         <TrackHeaders rows={rows} tops={rowTops} scrollY={scrollY} height={size.height} />
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
-            <div ref={wrapRef} className="relative min-w-0 flex-1" onWheel={onWheel}>
+            <div ref={wrapRef} className="relative min-w-0 flex-1" onWheel={onWheel} data-testid="timeline-drop"
+              onDragOver={onDragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey(null); }} onDrop={onDrop}>
               <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" data-testid="timeline-canvas" data-px-per-ms={pxPerMs} data-scroll-ms={scroll} data-scroll-y={scrollY}
-                onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}
+                onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { setDrag(null); setDropKey(null); }}
                 onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top); if (h.item?.kind === 'cue') document.getElementById('cue-text')?.focus(); }} />
             </div>
           </ContextMenu.Trigger>

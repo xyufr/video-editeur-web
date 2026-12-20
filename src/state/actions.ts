@@ -170,6 +170,23 @@ export function addAsOverlay(ids: string[]) {
   get().apply((p) => addingLayerTrack(p, list, Math.min(get().playhead, Math.max(0, p.duration))), { select: { kind: 'clip', ids: [list[0].id] } });
 }
 
+/**
+ * Media dragged from the library onto the timeline. Audio becomes music at `at`; a video or image goes to the
+ * end of the main track when dropped on it (or when the main track is empty), otherwise it starts a new
+ * video track at `at`.
+ */
+export function dropMedia(id: string, target: 'main' | 'music' | 'track', at: number) {
+  const item = get().media.find((m) => m.id === id);
+  if (!item || item.status !== 'ready') return;
+  const time = Math.max(0, Math.round(at));
+  if (item.kind === 'audio') { addMusic(id, time); return; }
+  if (item.kind !== 'video' && item.kind !== 'image') return;
+  if (target === 'music' && item.info?.hasAudio) { addMusic(id, time); return; }
+  if (target === 'main' || clips(get().project).length === 0) { addToTimeline([id]); return; }
+  const list = [clipFor(item)];
+  get().apply((p) => addingLayerTrack(p, list, time), { select: { kind: 'clip', ids: [list[0].id] } });
+}
+
 export function addMusic(id: string, at: number) {
   const item = get().media.find((m) => m.id === id);
   if (!item || (!item.info?.hasAudio)) { get().toast(t('This file has no audio track'), 'error'); return; }

@@ -1,7 +1,7 @@
 // Timeline layout model: rows, items and edit previews. Pure functions so the canvas view stays thin.
 import { clipDuration, movingEnd, movingStart } from '../../core/clipSpeed';
-import { replacingClips } from '../../core/editing';
-import { replacingLayer } from '../../core/layers';
+import { movingMainClip, replacingClips } from '../../core/editing';
+import { replacingLayer, transferringClip, type TrackDestination } from '../../core/layers';
 import { replacingMusic } from '../../core/music';
 import {
   allowedRange, clips, isCueLocked, isLanguageLocked, isVideoLocked, languageVisible, layerLocked, layerTrackId, layerTracks, layers, music,
@@ -14,7 +14,9 @@ export type Row =
   | { kind: 'sub'; key: string; language: Language; trackID?: string; label: string; height: number; locked: boolean; hidden: boolean }
   | { kind: 'layer'; key: string; trackId: string; label: string; height: number; locked: boolean; hidden: boolean; muted: boolean }
   | { kind: 'main'; key: string; label: string; height: number; locked: boolean; hidden: boolean; muted: boolean }
-  | { kind: 'music'; key: string; lane: number; label: string; height: number; locked: boolean; hidden: boolean; muted: boolean };
+  | { kind: 'music'; key: string; lane: number; label: string; height: number; locked: boolean; hidden: boolean; muted: boolean }
+  /** Empty target under the main track: media dropped here becomes a new video track. */
+  | { kind: 'drop'; key: string; label: string; height: number; locked: false; hidden: false };
 
 export type Item =
   | { kind: 'cue'; id: string; start: number; end: number; cue: Cue; locked: boolean }
@@ -22,7 +24,9 @@ export type Item =
   | { kind: 'music'; id: string; start: number; end: number; music: BackgroundMusic; locked: boolean };
 
 export const RULER_H = 26;
-const SUB_H = 30, LAYER_H = 52, MAIN_H = 68, MUSIC_H = 44;
+/** drag-and-drop type for a media library item (its id) dragged onto the timeline. */
+export const MEDIA_DRAG_TYPE = 'application/x-vew-media';
+const SUB_H = 30, LAYER_H = 52, MAIN_H = 68, MUSIC_H = 44, DROP_H = 40;
 const LANG_LABEL: Record<Language, string> = { fr: 'FR', zh: '中文', en: 'EN' };
 
 export function subtitleRowLanguages(p: Project): Language[] {
@@ -56,6 +60,7 @@ export function buildRows(p: Project, labels: { main: string; music: string; lay
     rows.push({ kind: 'layer', key: `v:${layerTrackId(first)}`, trackId: layerTrackId(first), label: labels.layer(lt.length - i + 1), height: LAYER_H, locked: layerLocked(first), hidden: first.hidden, muted: first.muted });
   });
   if (clips(p).length || !p.web?.hideEmptyMainTrack) rows.push({ kind: 'main', key: 'main', label: labels.main, height: MAIN_H, locked: isVideoLocked(p), hidden: p.hideVideoTrack ?? false, muted: p.muteVideoAudio ?? false });
+  rows.push({ kind: 'drop', key: 'drop', label: '', height: DROP_H, locked: false, hidden: false });
   const lanes = musicLanes(p);
   const laneCount = Math.max(music(p).length || !p.web?.hideEmptyMusicTrack ? 1 : 0, ...[...lanes.values()].map((l) => l + 1));
   for (let i = 0; i < laneCount; i++) rows.push({ kind: 'music', key: `m:${i}`, lane: i, label: `${labels.music}${laneCount > 1 ? ` ${i + 1}` : ''}`, height: MUSIC_H, locked: p.web?.lockedMusic ?? false, hidden: false, muted: p.web?.mutedMusic ?? false });
@@ -77,6 +82,8 @@ export function rowItems(p: Project, row: Row): Item[] {
       return music(p).filter((m) => lanes.get(m.id) === row.lane)
         .map((m) => ({ kind: 'music', id: m.id, start: m.start, end: m.start + musicDuration(m), music: m, locked: p.web?.lockedMusic ?? false }));
     }
+    case 'drop':
+      return [];
   }
 }
 
@@ -85,7 +92,8 @@ export function rowItems(p: Project, row: Row): Item[] {
 export type DragMode = 'move' | 'trim-start' | 'trim-end';
 
 /** The project after dragging `item` by `delta` ms (and to another lane for music). Throws when invalid. */
-export function dragPreview(p: Project, item: Item, mode: DragMode, delta: number, targetLane?: number, mainDropTime?: number): Project {
+/** `destination` is the track under the pointer for a clip move; undefined keeps the clip on its own track. */
+export function dragPreview(p: Project, item: Item, mode: DragMode, delta: number, targetLane?: number, mainDropTime?: number, destination?: TrackDestination): Project {
   const d = Math.round(delta);
   if (item.kind === 'cue') {
     const [lo, hi] = allowedRange(p, item.cue);
@@ -108,6 +116,10 @@ export function dragPreview(p: Project, item: Item, mode: DragMode, delta: numbe
     return replacingMusic(p, music(p).map((x) => (x.id === m.id ? next : x)));
   }
   // clips
+  if (mode === 'move' && destination) {
+    const own = item.layer ? destination.kind === 'track' && destination.id === layerTrackId(item.layer) : destination.kind === 'main';
+    if (!own) return transferringClip(p, item.id, destination, Math.max(0, item.start + d)); // to another track
+  }
   if (item.layer) {
     const l = item.layer;
     if (mode === 'move') return replacingLayer(p, { ...l, start: Math.max(0, l.start + d) });
@@ -123,7 +135,8 @@ export function dragPreview(p: Project, item: Item, mode: DragMode, delta: numbe
   const i = list.findIndex((c) => c.id === item.id);
   if (mode === 'trim-start') { list[i] = movingStart(list[i], d)[0]; return replacingClips(p, list); }
   if (mode === 'trim-end') { list[i] = movingEnd(list[i], d); return replacingClips(p, list); }
-  // Move on the magnetic main track: reorder by the drop position.
+  // Move along the main track to the drop time, leaving a gap; where it would overlap a clip, reorder instead.
+  try { return movingMainClip(p, item.id, Math.max(0, item.start + d)); } catch { /* overlap: reorder below */ }
   const at = mainDropTime ?? item.start + d;
   const others = placements(p).filter((x) => x.clip.id !== item.id);
   let index = others.findIndex((x) => at < x.start + clipDuration(x.clip) / 2);

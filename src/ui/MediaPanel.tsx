@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatBytes, formatTime, t } from '../i18n';
 import { thumbnails } from '../media/analysis';
 import { addAsOverlay, addMusic, addToTimeline, importFiles, reconnectMedia, removeMedia, usageCount } from '../state/actions';
+import { MEDIA_DRAG_TYPE } from './timeline/model';
 import { useEditor, type MediaItem } from '../state/store';
 import { IconButton, Select } from './primitives';
 
@@ -133,9 +134,10 @@ function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
         <div className={`group relative flex cursor-default flex-col overflow-hidden rounded-md border ${usable ? 'border-grid hover:border-accent/60' : 'border-danger/50'} bg-panel2`}
           title={`${item.name}\n${details}${item.error ? `\n${item.error}` : ''}`} data-testid="media-item" data-name={item.name} data-status={item.status}
           onDoubleClick={() => usable && (item.kind === 'audio' ? addMusic(item.id, useEditor.getState().playhead) : addToTimeline([item.id]))}
-          draggable={usable} onDragStart={(e) => e.dataTransfer.setData('application/x-vew-media', item.id)}>
-          <div className="relative flex aspect-video items-center justify-center bg-black/40">
-            {thumb ? <canvas ref={canvasRef} className="h-full w-full object-cover" /> : <Icon size={22} className="text-muted" />}
+          draggable={usable} onDragStart={(e) => { e.dataTransfer.setData(MEDIA_DRAG_TYPE, item.id); e.dataTransfer.effectAllowed = 'copy'; }}>
+          {/* Fixed 16:9 frame for every file: portrait or square pictures are letterboxed, never stretch the tile. */}
+          <div className={`relative flex aspect-video shrink-0 items-center justify-center overflow-hidden ${thumb ? 'bg-black' : 'bg-black/40'}`}>
+            {thumb ? <canvas ref={canvasRef} className="absolute inset-0 h-full w-full object-contain" /> : <Icon size={22} className="text-muted" />}
             {info?.duration ? <span className="absolute bottom-1 right-1 rounded bg-black/70 px-1 text-[10px] tabular-nums">{formatTime(info.duration, false)}</span> : null}
             {uses > 0 && <span className="absolute left-1 top-1 rounded bg-accent-fill px-1 text-[10px]" title={t('Used {0} times on the timeline', uses)}>{uses}</span>}
             {!usable && <span className="absolute inset-0 flex items-center justify-center bg-black/60 text-[11px] text-warn"><AlertTriangle size={14} className="mr-1" />{item.status === 'probing' ? t('Reading…') : item.status === 'error' ? t('Unsupported') : t('Offline')}</span>}
