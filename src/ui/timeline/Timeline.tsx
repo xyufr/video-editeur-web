@@ -43,7 +43,9 @@ export function Timeline() {
   const fitted = useRef(false);
 
   const shown = drag?.preview ?? project;
-  const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown]);
+  const lang = useEditor((s) => s.prefs.lang);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- labels depend on the interface language
+  const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown, lang]);
   const rowTops = useMemo(() => { let y = RULER_H; return rows.map((r) => { const top = y; y += r.height + 2; return top; }); }, [rows]);
   const contentHeight = rowTops.length ? rowTops[rowTops.length - 1] + rows[rows.length - 1].height + 8 : RULER_H;
   const pxPerMs = pxPerSec / 1000;

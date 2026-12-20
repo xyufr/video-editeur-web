@@ -401,7 +401,7 @@ export function projectJson(): string {
 export async function autosave() {
   const s = get();
   if (!s.projectName && clips(s.project).length === 0 && layers(s.project).length === 0 && s.project.cues.length === 0 && music(s.project).length === 0) return;
-  await db.putProject({ id: s.projectId, name: s.projectName || t('Untitled project'), json: projectJson(), updatedAt: Date.now(), savedAt: s.savedJson ? Date.now() : undefined });
+  await db.putProject({ id: s.projectId, name: s.projectName, json: projectJson(), updatedAt: Date.now(), savedAt: s.savedJson ? Date.now() : undefined });
 }
 
 export async function loadStoredProject(id: string) {

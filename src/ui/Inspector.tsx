@@ -17,6 +17,7 @@ import { FONT_CHOICES } from '../engine/fonts';
 import { formatTime, t, tc } from '../i18n';
 import { splitCue, updateCue } from '../state/actions';
 import { useEditor } from '../state/store';
+import { detectBeats } from '../media/analysis';
 import { ColorField, IconButton, NumberField, Row, Section, Select, SliderField, Toggle } from './primitives';
 
 const sec = (ms: number) => Math.round(ms) / 1000;
@@ -295,7 +296,6 @@ function BeatTools({ m }: { m: BackgroundMusic }) {
     const item = s.media.find((x) => x.path === m.path) ?? s.media.find((x) => x.name === m.path.split(/[\\/]/).pop());
     if (!item?.file) { s.toast(t('The music file is offline'), 'error'); return; }
     setState('busy');
-    const { detectBeats } = await import('../media/analysis');
     const result = await detectBeats(item.file, m.sourceStart / 1000, m.sourceEnd / 1000).catch(() => null);
     setState(result ? { bpm: result.bpm, beats: result.beats.map((b) => b + m.start) } : 'none');
   };

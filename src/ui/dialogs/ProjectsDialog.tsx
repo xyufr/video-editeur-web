@@ -48,7 +48,7 @@ export function ProjectsDialog() {
               }} />
             ) : (
               <button className="min-w-0 flex-1 truncate text-left" onClick={async () => { if (p.id === currentId || guard()) { await loadStoredProject(p.id); close(); } }}>
-                <span className="text-ink">{p.name}</span>
+                <span className="text-ink">{p.name || t('Untitled project')}</span>
                 <span className="ml-2 text-[11px] text-muted">{new Date(p.updatedAt).toLocaleString()}</span>
                 {p.id === currentId && <span className="ml-2 text-[11px] text-accent">{t('open')}</span>}
               </button>

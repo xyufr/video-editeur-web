@@ -4,7 +4,7 @@ import tailwindcss from '@tailwindcss/vite';
 import { readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, relative } from 'node:path';
-import type { Plugin } from 'vite';
+import { defaultClientConditions, type Plugin } from 'vite';
 
 /** Writes dist/sw.js with the list of app-shell files of this build and a version derived from their content. */
 function serviceWorker(): Plugin {
@@ -44,6 +44,9 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), serviceWorker()],
   server: { headers: isolation },
   preview: { headers: isolation },
+  // ONNX Runtime: use the build that loads its WebAssembly from wasmPaths (served from /ai-runtime in parts)
+  // instead of the bundle that makes Vite emit a 25.6 MiB .wasm asset (over the Cloudflare per-file limit).
+  resolve: { conditions: ['onnxruntime-web-use-extern-wasm', ...defaultClientConditions] },
   worker: { format: 'es' },
   build: {
     target: 'es2022',
