@@ -3,8 +3,13 @@
 The app is a static site. `wrangler.jsonc` defines a Worker with **assets only**: no Worker script, no bindings,
 no KV/R2/D1, and no paid service. Cloudflare serves `dist/` directly, with SPA fallback to `index.html`.
 
-> Nothing has been deployed. No DNS record has been created or changed. The custom domain route is commented
-> out in `wrangler.jsonc` until the owner decides to publish.
+> **Current deployment** (2026-12-20): https://video-editeur.vanves.workers.dev, version
+> `476c9df7-cba2-40d8-8fce-088a8cc90935`, build `8baf78189a06`. The custom domain is **not** set up: no DNS
+> record was created or changed, and the route stays commented out in `wrangler.jsonc`.
+>
+> Checked on the live URL: security headers (CSP, COOP/COEP, nosniff, no-referrer), `crossOriginIsolated`,
+> SPA fallback for navigations, cache headers, service worker registration, and an import + MP4 export
+> (H.264 + AAC, verified with ffprobe) with zero requests leaving the origin.
 
 ## Local development
 

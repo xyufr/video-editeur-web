@@ -1,6 +1,6 @@
 # Implementation progress
 
-Branch `web-port`; commits are local only (nothing pushed or deployed).
+Branch `web-port`; commits are local only (not pushed). Deployed to https://video-editeur.vanves.workers.dev on 2026-12-20 (custom domain not configured).
 
 | # | Milestone | State | Commit |
 |---|---|---|---|
