@@ -45,5 +45,5 @@ Rollback target before this work: Worker `video-editeur`, version `7b38dbed-a2f7
 | UI: model card, engine selector, Translate resume/protection, Bilingual tab + menu, Inspector retranslate | done |
 | Unit tests (121 in total, SMaLL-100 suites included) + real-model Node regression | pass |
 | Production build + browser E2E (download, translate, offline, privacy, recovery) | pass (local 30/30) |
-| Deploy + live verification | done: `23392d51-fa53-4600-962b-77534b0e8f26`, live E2E 8/8, verify:small100 passed |
+| Deploy + live verification | done: `34a7ee75-93e3-46cb-ae75-15c64b671f3a`, live E2E 8/8, verify:small100 passed |
 | Docs SMALL100_* | done (INTEGRATION, DEPLOYMENT, VALIDATION) |

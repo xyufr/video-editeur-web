@@ -1,7 +1,7 @@
 # SMaLL-100: validation report (2026-12-20)
 
 Environment: Mac mini M2 Pro, 16 GB, macOS 26, Chrome 159 (Playwright `channel: chrome`, isolated profiles),
-Node 22. Production: https://video-editor.xyufr.com, version `23392d51-fa53-4600-962b-77534b0e8f26`.
+Node 22. Production: https://video-editor.xyufr.com, version `34a7ee75-93e3-46cb-ae75-15c64b671f3a`.
 
 ## Passed
 

@@ -6,7 +6,7 @@
 |---|---|
 | Worker | `video-editeur` (assets only: no Worker script, no bindings, no R2/KV/D1/DO/AI) |
 | Domain | https://video-editor.xyufr.com (Custom Domain, now declared in `wrangler.jsonc`), plus https://video-editeur.vanves.workers.dev |
-| Deployed version | `23392d51-fa53-4600-962b-77534b0e8f26`, build `b128689d3b7f` (2026-12-20) |
+| Deployed version | `34a7ee75-93e3-46cb-ae75-15c64b671f3a`, build `b128689d3b7f` (same build as `23392d51-…`, redeployed after commit `0318720`) (2026-12-20) |
 | Previous version (rollback target) | `7b38dbed-a2f7-4b52-8971-e4d6a70eddfa`, build `9d28a4e3d9d3` |
 | Intermediate versions the same day | `3f45fa01-…` (first SMaLL-100 deploy), `ef3b951b-…` (service worker offline fix) |
 | Manifest | https://video-editor.xyufr.com/models/small100-fr-zh-en/v1/manifest.json |

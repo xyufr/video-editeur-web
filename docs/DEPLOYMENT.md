@@ -5,7 +5,7 @@ no KV/R2/D1, and no paid service. Cloudflare serves `dist/` directly, with SPA f
 
 > **Current deployment** (2026-12-20): https://video-editor.xyufr.com (Custom Domain, declared in
 > `wrangler.jsonc` under `routes`) and https://video-editeur.vanves.workers.dev, version
-> `23392d51-fa53-4600-962b-77534b0e8f26`, build `b128689d3b7f` (SMaLL-100 integration). Previous version:
+> `34a7ee75-93e3-46cb-ae75-15c64b671f3a`, build `b128689d3b7f` (same build as `23392d51-…`, redeployed after commit `0318720`) (SMaLL-100 integration). Previous version:
 > `7b38dbed-a2f7-4b52-8971-e4d6a70eddfa`. See [SMALL100_DEPLOYMENT.md](SMALL100_DEPLOYMENT.md) for the model
 > assets, their headers and the rollback.
 >
