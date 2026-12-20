@@ -27,6 +27,10 @@ network fetch.
 | Xenova/opus-mt-en-fr | Translation | 2872620 | 107.9 MB | — | Apache-2.0 |
 | Xenova/opus-mt-en-zh | Translation | 046f55a | 114.0 MB | — | Apache-2.0 |
 | Xenova/opus-mt-zh-en | Translation | 39d480d | 114.0 MB | — | CC-BY-4.0 |
+| **SMaLL-100 FR/ZH/EN v1** (custom) | Direct translation, all 6 directions between fr/zh/en | manifest `03c1aa8d…` | 249.6 MB (238.0 MiB), INT8 | — | MIT (base model alirezamsh/small100) |
+
+SMaLL-100 is not a Transformers.js model and is not downloaded from Hugging Face: it is served from this site's
+static assets and runs in its own worker. See [SMALL100_INTEGRATION.md](SMALL100_INTEGRATION.md).
 
 Sizes are the byte counts of the pinned files (checked against the Hugging Face API when the catalogue was
 written). Licences come from the model cards.
@@ -36,8 +40,11 @@ written). Licences come from the model cards.
 | Pair | Route |
 |---|---|
 | fr → en, en → fr, en → zh, zh → en | direct |
-| fr → zh | fr → en → zh (**English pivot**, shown in the UI before running) |
-| zh → fr | zh → en → fr (**English pivot**) |
+| fr → zh | SMaLL-100: **direct**. OPUS-MT: fr → en → zh (**English pivot**, shown in the UI before running) |
+| zh → fr | SMaLL-100: **direct**. OPUS-MT: zh → en → fr (**English pivot**) |
+
+The *Translation engine* setting (Automatic / SMaLL-100 / OPUS-MT) is remembered locally. Automatic uses
+SMaLL-100 when it is installed; an explicit SMaLL-100 choice is never replaced by OPUS-MT.
 
 There is no maintained fr↔zh OPUS-MT model, so pivoting through English loses some nuance. The dialog says so.
 Translated cues keep the source timing, order and a `sourceID` link to the source cue. Empty model output is left

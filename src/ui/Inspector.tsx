@@ -18,6 +18,7 @@ import { formatTime, t, tc } from '../i18n';
 import { splitCue, updateCue } from '../state/actions';
 import { useEditor } from '../state/store';
 import { detectBeats, normalizeGain, peakOf } from '../media/analysis';
+import { REVIEW_LABEL, retranslateCue } from './dialogs/aiShared';
 import { ColorField, IconButton, NumberField, Row, Section, Select, SliderField, Toggle } from './primitives';
 
 const sec = (ms: number) => Math.round(ms) / 1000;
@@ -47,6 +48,7 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
   const apply = useEditor((s) => s.apply);
   const playhead = useEditor((s) => s.playhead);
   const [text, setText] = useState(cue.text);
+  const [retranslating, setRetranslating] = useState(false);
   useEffect(() => setText(cue.text), [cue.id, cue.text]);
   const style = styleFor(project, cue);
   const setStyle = (patch: Partial<SubtitleStyle>) => apply((p) => applyStyleForCue(p, { ...style, ...patch }, cue));
@@ -62,7 +64,19 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
         <div className="flex gap-2 pt-1">
           <button className="btn" onClick={() => splitCue(cue.id, Math.round(playhead))} disabled={!(playhead > cue.start && playhead < cue.end)}>{t('Split at playhead')}</button>
         </div>
-        {cue.sourceID && <p className="text-[11px] text-muted">{t('Translated from subtitle {0}', cue.sourceID.slice(0, 8))}</p>}
+        {cue.sourceID && <p className="text-[11px] text-muted">{t('Translated from subtitle {0}', cue.sourceID.slice(0, 8))}{cue.mt !== undefined && cue.text !== cue.mt ? ` · ${t('edited by hand')}` : ''}</p>}
+        {cue.review?.length ? (
+          <div className="mt-1 rounded border border-warn/60 p-1.5 text-[11px] text-warn" data-testid="cue-review">
+            {t('To review: {0}', cue.review.map(REVIEW_LABEL).join(', '))}
+            <button className="btn ml-2 !py-0" onClick={() => updateCue(cue.id, { review: undefined })} data-testid="cue-review-done">{t('Mark as reviewed')}</button>
+          </div>
+        ) : null}
+        {cue.sourceID && project.cues.some((c) => c.id === cue.sourceID) && (
+          <button className="btn mt-1" disabled={retranslating} data-testid="cue-retranslate" onClick={() => {
+            setRetranslating(true);
+            retranslateCue(cue.id).catch((e: Error) => useEditor.getState().toast(e.message, 'error')).finally(() => setRetranslating(false));
+          }}>{retranslating ? t('Translating…') : t('Retranslate from source')}</button>
+        )}
       </Section>
       <StyleEditor style={style} onChange={setStyle} onReset={() => apply((p) => applyStyleForCue(p, cue.trackID ? { ...standardStyle('en'), y: 0.8 } : standardStyle(cue.language), cue))}
         note={cue.trackID ? t('Applies to every clip of this text track.') : t('Applies to every {0} subtitle.', lang)} />

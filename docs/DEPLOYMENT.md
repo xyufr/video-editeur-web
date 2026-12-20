@@ -3,9 +3,11 @@
 The app is a static site. `wrangler.jsonc` defines a Worker with **assets only**: no Worker script, no bindings,
 no KV/R2/D1, and no paid service. Cloudflare serves `dist/` directly, with SPA fallback to `index.html`.
 
-> **Current deployment** (2026-12-20): https://video-editeur.vanves.workers.dev, version
-> `476c9df7-cba2-40d8-8fce-088a8cc90935`, build `8baf78189a06`. The custom domain is **not** set up: no DNS
-> record was created or changed, and the route stays commented out in `wrangler.jsonc`.
+> **Current deployment** (2026-12-20): https://video-editor.xyufr.com (Custom Domain, declared in
+> `wrangler.jsonc` under `routes`) and https://video-editeur.vanves.workers.dev, version
+> `23392d51-fa53-4600-962b-77534b0e8f26`, build `b128689d3b7f` (SMaLL-100 integration). Previous version:
+> `7b38dbed-a2f7-4b52-8971-e4d6a70eddfa`. See [SMALL100_DEPLOYMENT.md](SMALL100_DEPLOYMENT.md) for the model
+> assets, their headers and the rollback.
 >
 > Checked on the live URL: security headers (CSP, COOP/COEP, nosniff, no-referrer), `crossOriginIsolated`,
 > SPA fallback for navigations, cache headers, service worker registration, and an import + MP4 export
@@ -52,7 +54,11 @@ npm run deploy:dry     # build + wrangler deploy --dry-run (no upload)
 npm run deploy         # build + wrangler deploy → https://video-editeur.<account-subdomain>.workers.dev
 ```
 
-## Custom domain `video.xyufr.com`
+## Custom domain
+
+The production domain `video-editor.xyufr.com` is configured (see above). The procedure for adding another one:
+
+### Example: `video.xyufr.com`
 
 Prerequisite: the zone `xyufr.com` is active on the same Cloudflare account.
 

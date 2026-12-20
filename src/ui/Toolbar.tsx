@@ -9,6 +9,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { pickAndImport } from './MediaPanel';
 import { IconButton, downloadBlob } from './primitives';
 import { openSubtitleTools } from './dialogs/SubtitleTools';
+import { openAiDialog } from './dialogs/AiDialog';
 import { addingText } from '../core/project';
 
 function MenuButton({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
@@ -118,6 +119,7 @@ export function Toolbar() {
       </MenuButton>
       <MenuButton label={t('AI')} testId="menu-ai">
         <Item onSelect={() => s.setDialog('ai')} testId="menu-ai-open"><Sparkles size={14} />{t('Transcribe and translate (local)…')}</Item>
+        <Item onSelect={() => openAiDialog('bilingual')} testId="menu-ai-bilingual"><Languages size={14} />{t('Generate bilingual subtitles…')}</Item>
       </MenuButton>
       <div className="mx-2 h-5 w-px bg-grid" />
       <IconButton label={t('Undo')} shortcut={`${mod}Z`} onClick={s.undo} disabled={!s.past.length} testId="undo"><Undo2 size={16} /></IconButton>

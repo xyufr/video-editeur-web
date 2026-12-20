@@ -11,6 +11,7 @@
 import { mkdirSync, readFileSync, writeFileSync, copyFileSync, rmSync, existsSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { installSmall100 } from './install-small100.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const nm = join(root, 'node_modules');
@@ -98,3 +99,6 @@ writeFileSync(join(aiOut, 'manifest.json'), JSON.stringify(ortManifest));
 writeFileSync(join(aiOut, 'LICENSE-onnxruntime.txt'), 'ONNX Runtime Web is licensed under the MIT License. Copyright (c) Microsoft Corporation. See https://github.com/microsoft/onnxruntime/blob/main/LICENSE\n');
 
 console.log(`prepare-assets: fonts ${(fontBytes / 1e6).toFixed(1)} MB in ${manifest.families.reduce((n, f) => n + f.faces.reduce((m, x) => m + x.subsets.length, 0), 0)} subsets; ONNX Runtime ${ortManifest.version}`);
+
+// ---------- SMaLL-100 FR/ZH/EN translation model (static assets, verified byte for byte) ----------
+await installSmall100();

@@ -12,7 +12,7 @@ export function watchNetwork(page: Page) {
   page.on('request', (r) => {
     all.push(r);
     const url = new URL(r.url());
-    if (!['localhost', '127.0.0.1'].includes(url.hostname) && !url.protocol.startsWith('blob') && !url.protocol.startsWith('data')) external.push(r);
+    if (!['localhost', '127.0.0.1', new URL(process.env.E2E_BASE_URL ?? 'http://localhost').hostname].includes(url.hostname) && !url.protocol.startsWith('blob') && !url.protocol.startsWith('data')) external.push(r);
   });
   return { external, all };
 }

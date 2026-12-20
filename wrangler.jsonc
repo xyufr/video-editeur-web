@@ -12,8 +12,8 @@
   "workers_dev": true,
   // No Wrangler usage telemetry from this project.
   "send_metrics": false,
-  "preview_urls": false
-  // Custom domain (add only after the zone xyufr.com is on this Cloudflare account and you have
-  // decided to publish; see docs/DEPLOYMENT.md):
-  // "routes": [{ "pattern": "video.xyufr.com", "custom_domain": true }]
+  "preview_urls": false,
+  // Production custom domain (attached to this Worker on 2026-12-20, zone xyufr.com). Declared here so every
+  // `wrangler deploy` keeps it; Wrangler leaves the existing proxied DNS record as it is.
+  "routes": [{ "pattern": "video-editor.xyufr.com", "custom_domain": true }]
 }

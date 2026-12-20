@@ -12,3 +12,7 @@ public/ai-runtime/
 .env
 .dev.vars
 .claude/
+# SMaLL-100 model: the supplied package and the assets extracted from it are never committed
+# (npm run small100:install recreates public/models/ from docs/model/SMaLL100-Cloudflare-v1.zip).
+docs/model/
+public/models/

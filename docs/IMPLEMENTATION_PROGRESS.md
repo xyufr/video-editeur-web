@@ -30,3 +30,20 @@ Branch `web-port`; commits are local only (not pushed). Deployed to https://vide
   it. Real language identification was added.
 * Transcribing offline media returned nothing instead of an error.
 * Music volume UI allowed 200 % while the project format allows 100 %.
+
+## SMaLL-100 FR/ZH/EN integration (2026-12-20) — checkpoint
+
+Rollback target before this work: Worker `video-editeur`, version `7b38dbed-a2f7-4b52-8971-e4d6a70eddfa`
+(build `9d28a4e3d9d3`), custom domain `video-editor.xyufr.com` (attached in the dashboard, now pinned in
+`wrangler.jsonc`).
+
+| Step | State |
+|---|---|
+| ZIP + manifest SHA-256 verified; package Node test 8/8 | done |
+| `scripts/install-small100.mjs` (from ZIP), `scripts/verify-small100-model.mjs`, `_headers` rules | done |
+| `src/ai/small100/*` (meta, store OPFS/IDB, download manager, provider, segment, translate), worker | done |
+| UI: model card, engine selector, Translate resume/protection, Bilingual tab + menu, Inspector retranslate | done |
+| Unit tests (121 in total, SMaLL-100 suites included) + real-model Node regression | pass |
+| Production build + browser E2E (download, translate, offline, privacy, recovery) | pass (local 30/30) |
+| Deploy + live verification | done: `23392d51-fa53-4600-962b-77534b0e8f26`, live E2E 8/8, verify:small100 passed |
+| Docs SMALL100_* | done (INTEGRATION, DEPLOYMENT, VALIDATION) |

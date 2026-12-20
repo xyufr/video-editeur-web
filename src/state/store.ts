@@ -44,6 +44,8 @@ export interface Prefs {
   showDiagnostics: boolean;
   compositor: 'auto' | 'canvas2d';
   theme: Theme;
+  /** Translation engine (remembered locally). */
+  translationEngine: 'auto' | 'small100' | 'opus';
 }
 
 export type Theme = 'dark' | 'light' | 'sunny';
@@ -62,7 +64,7 @@ const PREFS_KEY = 'vew.prefs.v1';
 function loadPrefs(): Prefs {
   const defaults: Prefs = {
     lang: detectLanguage(), previewQuality: 'auto', snapping: true, leftWidth: 280, rightWidth: 320, timelineHeight: 300,
-    collapsed: {}, showDiagnostics: false, compositor: 'auto', theme: 'dark',
+    collapsed: {}, showDiagnostics: false, compositor: 'auto', theme: 'dark', translationEngine: 'auto',
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);

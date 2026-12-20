@@ -84,6 +84,10 @@ export interface Cue {
   style?: SubtitleStyle;
   /** Web extension: ID of the source cue this translation was produced from. */
   sourceID?: string;
+  /** Web extension: the machine translation as generated; text ≠ mt means the user edited it. */
+  mt?: string;
+  /** Web extension: what a person should check in this machine translation (unknown, truncated, …). */
+  review?: string[];
 }
 
 export interface TextTrack {

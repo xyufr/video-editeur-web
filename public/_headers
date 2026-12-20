@@ -27,3 +27,19 @@
 
 /manifest.webmanifest
   Cache-Control: no-cache
+
+# SMaLL-100 FR/ZH/EN model (versioned directory; chunks are SHA-256 checked by the app).
+# Cross-Origin-Resource-Policy: same-origin comes from the /* rule (a second copy would be joined into an invalid value).
+/models/*
+  Cache-Control: public, max-age=604800
+  X-Robots-Tag: noindex
+
+# Standalone model test page: it ships with one inline module script, allowed by its hash only. The site-wide
+# CSP is detached for this one path and replaced by the same policy plus that hash (no 'unsafe-inline').
+/models/small100-fr-zh-en/v1/index.html
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N9eVNqTURiUAB8toBjhnNV/5MrzO2Z5XVeoNzXLzV6Y='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+
+/models/small100-fr-zh-en/v1/
+  ! Content-Security-Policy
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N9eVNqTURiUAB8toBjhnNV/5MrzO2Z5XVeoNzXLzV6Y='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
