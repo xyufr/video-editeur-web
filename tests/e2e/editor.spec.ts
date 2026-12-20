@@ -54,6 +54,31 @@ test('play resumes from the playhead after a pause and a seek', async ({ page })
   expect(now).toBeLessThan(from + 1500);
 });
 
+test('appearance: light, sunny and dark themes apply at once and persist', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  const html = page.locator('html');
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  // Colour of the timeline canvas in an empty area below the tracks (drawn in JS from the theme variables).
+  const canvasPixel = () => page.getByTestId('timeline-canvas').evaluate((c: HTMLCanvasElement) => [...c.getContext('2d')!.getImageData(c.width - 4, c.height - 4, 1, 1).data].slice(0, 3));
+  const brightness = async () => (await canvasPixel()).reduce((a, b) => a + b, 0) / 3;
+  expect(await brightness()).toBeLessThan(60);
+  await page.getByRole('button', { name: 'Settings, storage and privacy' }).click();
+  for (const theme of ['sunny', 'light'] as const) {
+    await page.getByTestId('settings-theme').selectOption(theme);
+    await expect(html).toHaveAttribute('data-theme', theme);
+    await expect.poll(brightness).toBeGreaterThan(180);
+  }
+  const [r, , b] = await canvasPixel();
+  expect(b).toBeGreaterThanOrEqual(r - 10); // light is neutral, not the warm sunny cream
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  await page.getByRole('button', { name: 'Settings, storage and privacy' }).click();
+  await page.getByTestId('settings-theme').selectOption('dark');
+  await expect.poll(brightness).toBeLessThan(60);
+});
+
 test('trim the end of a clip by dragging its edge', async ({ page }) => {
   await openApp(page);
   await importFiles(page, 'landscape.mp4');

@@ -43,6 +43,18 @@ export interface Prefs {
   collapsed: Partial<Record<PanelId, boolean>>;
   showDiagnostics: boolean;
   compositor: 'auto' | 'canvas2d';
+  theme: Theme;
+}
+
+export type Theme = 'dark' | 'light' | 'sunny';
+export const THEMES: Theme[] = ['light', 'sunny', 'dark'];
+const THEME_COLOR: Record<Theme, string> = { dark: '#101217', light: '#e9ecf1', sunny: '#f3e3b3' };
+
+/** Puts the theme on <html data-theme> (index.css switches its palette on it) and the browser's theme colour. */
+export function applyTheme(theme: Theme) {
+  const t = THEMES.includes(theme) ? theme : 'dark';
+  document.documentElement.dataset.theme = t;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[t]);
 }
 
 const PREFS_KEY = 'vew.prefs.v1';
@@ -50,7 +62,7 @@ const PREFS_KEY = 'vew.prefs.v1';
 function loadPrefs(): Prefs {
   const defaults: Prefs = {
     lang: detectLanguage(), previewQuality: 'auto', snapping: true, leftWidth: 280, rightWidth: 320, timelineHeight: 300,
-    collapsed: {}, showDiagnostics: false, compositor: 'auto',
+    collapsed: {}, showDiagnostics: false, compositor: 'auto', theme: 'dark',
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -163,6 +175,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
   setPrefs(p) {
     const prefs = { ...get().prefs, ...p };
+    // Before the state change, so components (the timeline canvas) redraw with the new palette.
+    if (p.theme) applyTheme(p.theme);
     set({ prefs });
     try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage full or disabled */ }
   },

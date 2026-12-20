@@ -53,7 +53,7 @@ function Toasts() {
     <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-96 flex-col gap-2" aria-live="polite">
       {toasts.map((x) => (
         <div key={x.id} role={x.kind === 'error' ? 'alert' : 'status'} data-testid={`toast-${x.kind}`}
-          className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-[13px] shadow-lg ${x.kind === 'error' ? 'border-danger/60 bg-[#3a1b1e]' : x.kind === 'success' ? 'border-accent/50 bg-[#123430]' : 'border-grid bg-panel2'}`}>
+          className={`pointer-events-auto flex items-start gap-2 rounded-md border px-3 py-2 text-[13px] shadow-lg ${x.kind === 'error' ? 'border-danger/60 bg-(--ve-toast-error)' : x.kind === 'success' ? 'border-accent/50 bg-(--ve-toast-success)' : 'border-grid bg-panel2'}`}>
           <span className="flex-1 whitespace-pre-wrap break-words">{x.text}</span>
           {x.action && <button className="btn !py-0" onClick={() => { x.action!.run(); dismiss(x.id); }}>{x.action.label}</button>}
           <button aria-label={t('Dismiss')} onClick={() => dismiss(x.id)} className="text-muted hover:text-ink"><X size={14} /></button>

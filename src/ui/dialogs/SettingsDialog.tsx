@@ -5,7 +5,7 @@ import { capabilities, type Capabilities } from '../../engine/capabilities';
 import { clearOpfsExports } from '../../engine/sinks';
 import { LANGS, formatBytes, t } from '../../i18n';
 import { db, storageEstimate } from '../../state/db';
-import { useEditor } from '../../state/store';
+import { THEMES, useEditor } from '../../state/store';
 import { Modal, Row, Select } from '../primitives';
 
 export function SettingsDialog() {
@@ -35,6 +35,7 @@ export function SettingsDialog() {
       </div>
       <div className="max-h-[60vh] overflow-y-auto">
         {tab === 'general' && <>
+          <Row label={t('Appearance')}><Select value={prefs.theme} testId="settings-theme" onChange={(v) => setPrefs({ theme: v })} options={THEMES.map((th) => ({ value: th, label: { light: t('Light'), sunny: t('Sunny'), dark: t('Dark') }[th] }))} /></Row>
           <Row label={t('Language')}><Select value={prefs.lang} onChange={(v) => setPrefs({ lang: v })} options={LANGS.map((l) => ({ value: l.id, label: l.label }))} /></Row>
           <Row label={t('Preview quality')}><Select value={prefs.previewQuality} onChange={(v) => setPrefs({ previewQuality: v })} options={[{ value: 'auto', label: t('Auto quality') }, { value: 'full', label: t('Full') }, { value: 'half', label: '1/2' }, { value: 'quarter', label: '1/4' }]} /></Row>
           <Row label={t('Renderer')} hint={t('Canvas 2D is slower and supports fewer effects; use it only if WebGL 2 misbehaves.')}>

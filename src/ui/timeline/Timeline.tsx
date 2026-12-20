@@ -16,7 +16,19 @@ import { buildRows, dragPreview, rowItems, snapPoints, RULER_H, type DragMode, t
 import type { Project } from '../../core/types';
 
 const HEADER_W = 168;
-const COLORS = { fr: '#8b7cf6', zh: '#f59e42', en: '#4f9cf9', track: '#5b6b88', clip: '#1d6f67', clipHead: '#2aa596', layer: '#5a4ba8', music: '#2f8f64', image: '#7a5b2a' };
+const COLORS = { track: '#5b6b88', clip: '#1d6f67', layer: '#5a4ba8', image: '#7a5b2a' };
+
+/** Theme colours for the canvas, read from the CSS variables index.css sets for the current theme. */
+function readPalette() {
+  const css = getComputedStyle(document.documentElement);
+  const v = (name: string) => css.getPropertyValue(name).trim();
+  return {
+    bg: v('--color-tl'), row: v('--ve-tl-row'), rowAlt: v('--ve-tl-row-alt'), hatch: v('--ve-tl-hatch'),
+    ruler: v('--ve-tl-ruler'), tick: v('--ve-tl-tick'), label: v('--ve-tl-label'), dim: v('--ve-tl-dim'),
+    select: v('--ve-tl-select'), playhead: v('--ve-tl-playhead'), danger: v('--color-danger'),
+    fr: v('--color-fr'), zh: v('--color-zh'), en: v('--color-en'), music: v('--color-music'),
+  };
+}
 
 interface DragState {
   item: Item; mode: DragMode; startX: number; startY: number; startMs: number; preview?: Project; error?: boolean; lane?: number; moved: boolean;
@@ -44,6 +56,7 @@ export function Timeline() {
 
   const shown = drag?.preview ?? project;
   const lang = useEditor((s) => s.prefs.lang);
+  const theme = useEditor((s) => s.prefs.theme);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- labels depend on the interface language
   const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown, lang]);
   const rowTops = useMemo(() => { let y = RULER_H; return rows.map((r) => { const top = y; y += r.height + 2; return top; }); }, [rows]);
@@ -98,7 +111,8 @@ export function Timeline() {
     if (canvas.height !== Math.round(H * dpr)) canvas.height = Math.round(H * dpr);
     const g = canvas.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    g.fillStyle = '#14171e';
+    const pal = readPalette();
+    g.fillStyle = pal.bg;
     g.fillRect(0, 0, W, H);
     const visibleStart = msOf(0), visibleEnd = msOf(W);
     const selected = new Set(selection.ids);
@@ -108,10 +122,10 @@ export function Timeline() {
     rows.forEach((row, ri) => {
       const top = rowTops[ri] - scrollY;
       if (top > H || top + row.height < RULER_H) return;
-      g.fillStyle = ri % 2 ? '#171a22' : '#161920';
+      g.fillStyle = ri % 2 ? pal.rowAlt : pal.row;
       g.fillRect(0, top, W, row.height);
       if (row.locked) {
-        g.save(); g.strokeStyle = 'rgba(255,255,255,0.04)';
+        g.save(); g.strokeStyle = pal.hatch;
         for (let x = -row.height; x < W; x += 10) { g.beginPath(); g.moveTo(x, top + row.height); g.lineTo(x + row.height, top); g.stroke(); }
         g.restore();
       }
@@ -125,7 +139,7 @@ export function Timeline() {
         g.save();
         g.beginPath(); g.roundRect(x, y, w, h, 5); g.clip();
         if (it.kind === 'cue') {
-          const color = it.cue.trackID ? COLORS.track : COLORS[it.cue.language];
+          const color = it.cue.trackID ? COLORS.track : pal[it.cue.language];
           g.fillStyle = color; g.globalAlpha = row.hidden ? 0.35 : 0.9; g.fillRect(x, y, w, h); g.globalAlpha = 1;
           g.fillStyle = '#fff'; g.font = '12px "VE Noto Sans", "VE Noto Sans SC", sans-serif'; g.textBaseline = 'middle';
           g.fillText(it.cue.text.replace(/\n/g, ' '), Math.max(x0, 0) + 5, y + h / 2, Math.max(0, w - 8));
@@ -134,16 +148,16 @@ export function Timeline() {
           drawClip(g, it, m, x0, x1, y, h, W, xOf, row, redraw);
         } else {
           const m = mediaForPath(media, it.music.path);
-          g.fillStyle = m?.file ? COLORS.music : '#5a2a2a'; g.fillRect(x, y, w, h);
+          g.fillStyle = m?.file ? pal.music : '#5a2a2a'; g.fillRect(x, y, w, h);
           if (m?.file) drawWave(g, m.file, x0, x1, y + 14, h - 16, Math.max(0, -x0), W, (px) => (it.music.sourceStart + (px / pxPerMs)) / 1000, it.music.volume);
           g.fillStyle = '#fff'; g.font = '11px "VE Noto Sans", sans-serif'; g.textBaseline = 'top';
           g.fillText(`♪ ${m?.name ?? it.music.path} · ${Math.round(it.music.volume * 100)}%`, Math.max(x0, 0) + 6, y + 2, Math.max(0, w - 10));
         }
         g.restore();
         if (isSel || (drag && drag.item.id === it.id)) {
-          g.strokeStyle = drag?.error && drag.item.id === it.id ? '#ff6b6b' : '#53e3ce';
+          g.strokeStyle = drag?.error && drag.item.id === it.id ? pal.danger : pal.select;
           g.lineWidth = 2; g.beginPath(); g.roundRect(x + 1, y + 1, w - 2, h - 2, 5); g.stroke();
-          g.fillStyle = '#53e3ce';
+          g.fillStyle = pal.select;
           if (x0 > -6) g.fillRect(x0, y + h / 2 - 8, 3, 16);
           if (x1 < W + 6) g.fillRect(x1 - 3, y + h / 2 - 8, 3, 16);
         }
@@ -151,11 +165,11 @@ export function Timeline() {
     });
 
     // ruler
-    g.fillStyle = '#1b1f27'; g.fillRect(0, 0, W, RULER_H);
+    g.fillStyle = pal.ruler; g.fillRect(0, 0, W, RULER_H);
     const stepCandidates = [100, 200, 500, 1000, 2000, 5000, 10000, 15000, 30000, 60000, 120000, 300000, 600000];
     const major = stepCandidates.find((s) => s * pxPerMs >= 80) ?? 600000;
     const minor = major / 5;
-    g.strokeStyle = '#3a4250'; g.fillStyle = '#a4adbc'; g.font = '10px "VE Noto Sans", sans-serif'; g.textBaseline = 'top';
+    g.strokeStyle = pal.tick; g.fillStyle = pal.label; g.font = '10px "VE Noto Sans", sans-serif'; g.textBaseline = 'top';
     for (let ms = Math.floor(visibleStart / minor) * minor; ms <= visibleEnd; ms += minor) {
       const x = Math.round(xOf(ms)) + 0.5;
       const isMajor = Math.abs(ms / major - Math.round(ms / major)) < 1e-6;
@@ -164,21 +178,20 @@ export function Timeline() {
     }
     if (inPoint !== undefined || outPoint !== undefined) {
       const a = xOf(inPoint ?? 0), b = xOf(outPoint ?? shown.duration);
-      g.fillStyle = 'rgba(83,227,206,0.18)'; g.fillRect(a, 0, b - a, RULER_H);
-      g.fillStyle = '#53e3ce';
+      g.fillStyle = pal.select; g.globalAlpha = 0.18; g.fillRect(a, 0, b - a, RULER_H); g.globalAlpha = 1;
       if (inPoint !== undefined) g.fillRect(a, 0, 2, RULER_H);
       if (outPoint !== undefined) g.fillRect(b - 2, 0, 2, RULER_H);
     }
     // end of project
     const endX = xOf(shown.duration);
-    if (endX < W) { g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(endX, RULER_H, W - endX, H); }
+    if (endX < W) { g.fillStyle = pal.dim; g.fillRect(endX, RULER_H, W - endX, H); }
     // playhead
     const px = Math.round(xOf(playhead)) + 0.5;
-    g.strokeStyle = '#ff5a5f'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke();
-    g.fillStyle = '#ff5a5f'; g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 9); g.closePath(); g.fill();
+    g.strokeStyle = pal.playhead; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke();
+    g.fillStyle = pal.playhead; g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 9); g.closePath(); g.fill();
   // drawClip/drawWave are plain helpers recreated each render; they only read values listed here.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, rows, rowTops, size, scroll, scrollY, pxPerMs, playhead, selection, media, drag, tick, inPoint, outPoint, xOf, msOf]);
+  }, [shown, rows, rowTops, size, scroll, scrollY, pxPerMs, playhead, selection, media, drag, tick, inPoint, outPoint, xOf, msOf, theme]);
 
   // ---------------------------------------------------------------- hit testing & dragging
   const hit = (x: number, y: number): { row?: Row; item?: Item; edge?: 'start' | 'end' } => {
