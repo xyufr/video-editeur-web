@@ -25,15 +25,17 @@ const get = () => useEditor.getState();
 // ---------------------------------------------------------------- media import
 
 export function guessLanguage(name: string, text: string): Language {
-  const lower = name.toLowerCase();
-  if (/[._-](zh|chs|cht|chinese|cn)\b/.test(lower) || /中文|chinese/i.test(name)) return 'zh';
-  if (/[._-](fr|fre|fra|french)\b/.test(lower)) return 'fr';
-  if (/[._-](en|eng|english)\b/.test(lower)) return 'en';
+  // Language tags in the file name: "movie.fr.srt", "french.srt", "片名_中文.srt", "subs-en.vtt" …
+  const base = name.toLowerCase().replace(/\.(srt|vtt|txt)$/, '');
+  const tag = (words: string) => new RegExp(`(^|[._\\-\\s\\[(])(${words})($|[._\\-\\s\\])])`).test(base);
+  if (tag('zh|zho|chi|chs|cht|chinese|cn|zh-cn|zh-hans|zh-hant') || /中文|简体|繁體|繁体/.test(name)) return 'zh';
+  if (tag('fr|fre|fra|french|francais|français')) return 'fr';
+  if (tag('en|eng|english')) return 'en';
   const sample = text.slice(0, 4000);
   const cjk = (sample.match(/[\u4e00-\u9fff]/g) ?? []).length;
-  if (cjk > 10) return 'zh';
-  const fr = (sample.match(/\b(le|la|les|des|une|est|pas|vous|nous|je|et|que|qui|dans|pour|avec|ça|c'est)\b|[éèêàùçôî]/gi) ?? []).length;
-  const en = (sample.match(/\b(the|and|you|is|are|this|that|with|for|have|not|what|it's)\b/gi) ?? []).length;
+  if (cjk > 10 || cjk > sample.replace(/[\s\d:,.>-]/g, '').length * 0.3) return 'zh';
+  const fr = (sample.match(/\b(le|la|les|des|une|est|pas|vous|nous|je|et|que|qui|dans|pour|avec|ça|c'est|bonjour|merci|tous|très)\b|[éèêàùçôî]/gi) ?? []).length;
+  const en = (sample.match(/\b(the|and|you|is|are|this|that|with|for|have|not|what|it's|a|of|to|in|hello|everyone|thanks|i)\b/gi) ?? []).length;
   return fr >= en ? 'fr' : 'en';
 }
 
@@ -401,6 +403,7 @@ export function projectJson(): string {
 export async function autosave() {
   const s = get();
   if (!s.projectName && clips(s.project).length === 0 && layers(s.project).length === 0 && s.project.cues.length === 0 && music(s.project).length === 0) return;
+  await db.setKv('lastProject', s.projectId);
   await db.putProject({ id: s.projectId, name: s.projectName, json: projectJson(), updatedAt: Date.now(), savedAt: s.savedJson ? Date.now() : undefined });
 }
 

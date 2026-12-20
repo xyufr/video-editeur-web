@@ -60,6 +60,8 @@ export class PreviewPlayer {
     const changed = this.project !== p;
     this.project = p;
     if (changed) {
+      this.renderer.prune(p);
+      this.readers.prune(p);
       this.invalidate();
       if (this.playing) this.restartAudio();
     }
@@ -190,7 +192,7 @@ export class PreviewPlayer {
     const ms = this.ms;
     this.renderer.render(p, ms, width, height, { subtitles: this.showSubtitles })
       .then((r) => this.events.frame?.({ cueBoxes: r.cueBoxes, width, height, missing: r.missing, renderMs: performance.now() - started }))
-      .catch(() => { /* reported through missing media */ })
+      .catch((e: unknown) => console.error('preview render failed', e))
       .finally(() => { this.rendering = false; });
   }
 

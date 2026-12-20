@@ -284,7 +284,7 @@ export function Timeline() {
         <ContextMenu.Root>
           <ContextMenu.Trigger asChild>
             <div ref={wrapRef} className="relative min-w-0 flex-1" onWheel={onWheel}>
-              <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" data-testid="timeline-canvas"
+              <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" data-testid="timeline-canvas" data-px-per-ms={pxPerMs} data-scroll-ms={scroll} data-scroll-y={scrollY}
                 onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => setDrag(null)}
                 onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top); if (h.item?.kind === 'cue') document.getElementById('cue-text')?.focus(); }} />
             </div>

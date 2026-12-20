@@ -12,21 +12,25 @@ export interface PictureSource {
 }
 
 /** Shared demuxer per file (sinks for several clips of the same file reuse it). */
+/** Live resource counts (no content), used by diagnostics and the memory-cleanup test. */
+export const resourceStats = { openInputs: 0, pictureSources: 0 };
+(globalThis as { __vewStats?: typeof resourceStats }).__vewStats = resourceStats;
+
 export class MediaInputs {
   private inputs = new Map<Blob, { input: Input; refs: number }>();
   acquire(file: Blob): Input {
     let entry = this.inputs.get(file);
-    if (!entry) { entry = { input: openInput(file), refs: 0 }; this.inputs.set(file, entry); }
+    if (!entry) { entry = { input: openInput(file), refs: 0 }; this.inputs.set(file, entry); resourceStats.openInputs++; }
     entry.refs++;
     return entry.input;
   }
   release(file: Blob): void {
     const entry = this.inputs.get(file);
     if (!entry) return;
-    if (--entry.refs <= 0) { entry.input.dispose(); this.inputs.delete(file); }
+    if (--entry.refs <= 0) { entry.input.dispose(); this.inputs.delete(file); resourceStats.openInputs--; }
   }
   dispose(): void {
-    for (const { input } of this.inputs.values()) input.dispose();
+    for (const { input } of this.inputs.values()) { input.dispose(); resourceStats.openInputs--; }
     this.inputs.clear();
   }
 }
@@ -40,7 +44,7 @@ export class VideoPictureSource implements PictureSource {
   private queue: Promise<unknown> = Promise.resolve();
   private closed = false;
 
-  constructor(private inputs: MediaInputs, private file: Blob, private optimizeForLatency = true) {}
+  constructor(private inputs: MediaInputs, private file: Blob, private optimizeForLatency = true) { resourceStats.pictureSources++; }
 
   private async ensure(): Promise<VideoSampleSink | null> {
     if (this.sink) return this.sink;
@@ -102,7 +106,9 @@ export class VideoPictureSource implements PictureSource {
   }
 
   close(): void {
+    if (this.closed) return;
     this.closed = true;
+    resourceStats.pictureSources--;
     void this.queue.then(async () => {
       await this.iterator?.return();
       this.current?.close(); this.next?.close();

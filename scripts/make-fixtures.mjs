@@ -32,6 +32,16 @@ ff(['-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25:duration=2', '-c:v', 'mpe
 // Still image.
 ff(['-f', 'lavfi', '-i', 'testsrc2=size=1920x1080:rate=1:duration=1', '-frames:v', '1'], 'still.png');
 
+// Synthetic French speech for the (opt-in) local AI test; macOS only (uses the system "say" voices).
+if (process.platform === 'darwin' && !existsSync(join(out, 'speech-fr.mp4'))) {
+  try {
+    const aiff = join(out, 'speech-fr.aiff');
+    execFileSync('say', ['-v', 'Jacques', '-o', aiff, "Bonjour à tous. Aujourd'hui, nous allons parler de la ville de Paris. C'est une très belle ville."]);
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0x204060:size=640x360:rate=25', '-i', aiff, '-shortest',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', join(out, 'speech-fr.mp4')], { stdio: 'inherit' });
+  } catch (e) { console.warn('speech fixture skipped:', e.message); }
+}
+
 writeFileSync(join(out, 'french.srt'), '1\n00:00:00,500 --> 00:00:02,000\nBonjour à tous\n\n2\n00:00:02,000 --> 00:00:04,500\nUne histoire commence\n');
 writeFileSync(join(out, 'chinese.srt'), '1\n00:00:00,500 --> 00:00:02,000\n大家好\n\n2\n00:00:02,000 --> 00:00:04,500\n故事开始了\n');
 writeFileSync(join(out, 'english.vtt'), 'WEBVTT\n\n00:00.500 --> 00:02.000\nHello everyone\n\n00:02.000 --> 00:04.500\nA story begins\n');

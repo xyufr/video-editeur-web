@@ -138,6 +138,12 @@ export class FrameRenderer {
     }
   }
 
+  /** Close decoders of clips that are no longer in the project (deleted clips, project switch). */
+  prune(project: Project) {
+    const ids = new Set<string>([...(project.videoClips ?? []).map((c) => c.id), ...(project.videoLayers ?? []).map((l) => l.clip.id)]);
+    for (const [key, entry] of this.sources) if (!ids.has(key)) { entry.source.close(); this.sources.delete(key); }
+  }
+
   /** Close every decoder (seek far away, project switch, export end). */
   reset() {
     for (const entry of this.sources.values()) entry.source.close();

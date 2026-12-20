@@ -96,6 +96,13 @@ export class AudioReaders {
     if (!r) { r = new AudioReader(this.inputs, media.file); this.readers.set(media.file, r); }
     return r;
   }
+  /** Close readers of files the project no longer uses. */
+  prune(p: Project) {
+    const used = new Set<Blob>();
+    const paths = [...(p.videoClips ?? []).map((c) => c.path), ...(p.videoLayers ?? []).map((l) => l.clip.path), ...(p.backgroundMusic ?? []).map((m) => m.path)];
+    for (const path of paths) { const m = this.resolver.media(path); if (m) used.add(m.file); }
+    for (const [file, r] of this.readers) if (!used.has(file)) { r.close(); this.readers.delete(file); }
+  }
   dispose() { for (const r of this.readers.values()) r.close(); this.readers.clear(); this.inputs.dispose(); }
 }
 

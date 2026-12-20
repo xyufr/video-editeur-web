@@ -1,0 +1,217 @@
+// Editing scenarios driven through the real UI (timeline canvas, inspector, menus, shortcuts).
+import { expect, test } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { clickTimeline, dragTimeline, fixture, importFiles, openApp, seekRuler, state } from './helpers';
+
+test('multiple clips: double-click adds media to the main track in order', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'clip.webm', 'still.png');
+  // Files imported together onto an empty timeline are placed in order.
+  let s = await state(page);
+  expect(s.project.videoClips?.map((c) => c.path.split('/').pop())).toEqual(['landscape.mp4', 'clip.webm', 'still.png']);
+  expect(s.project.duration).toBeGreaterThan(6000 + 3000 + 4900);
+  // Double-click appends another copy.
+  await page.locator('[data-testid="media-item"][data-name="clip.webm"]').dblclick();
+  s = await state(page);
+  expect(s.project.videoClips?.map((c) => c.path.split('/').pop())).toEqual(['landscape.mp4', 'clip.webm', 'still.png', 'clip.webm']);
+  await expect(page.locator('[data-testid="media-item"][data-name="landscape.mp4"]')).toContainText('1');
+});
+
+test('split at playhead, undo and redo', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await seekRuler(page, 2500);
+  await clickTimeline(page, 'main', 1000);
+  await page.keyboard.press('s');
+  let s = await state(page);
+  expect(s.project.videoClips?.length).toBe(2);
+  const [a, b] = s.project.videoClips!;
+  expect(Math.abs(a.sourceEnd - 2500)).toBeLessThan(60);
+  expect(b.sourceStart).toBe(a.sourceEnd);
+  await page.keyboard.press('ControlOrMeta+z');
+  expect((await state(page)).project.videoClips?.length).toBe(1);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  s = await state(page);
+  expect(s.project.videoClips?.length).toBe(2);
+});
+
+test('trim the end of a clip by dragging its edge', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await clickTimeline(page, 'main', 3000);
+  await dragTimeline(page, 'main', 5995, 4000);
+  const s = await state(page);
+  expect(s.project.duration).toBeGreaterThan(3800);
+  expect(s.project.duration).toBeLessThan(4200);
+  expect(s.project.videoClips?.[0].sourceEnd).toBe(s.project.duration);
+});
+
+test('reorder clips by dragging on the main track', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'clip.webm');
+  const before = (await state(page)).project.videoClips!.map((c) => c.path.split('/').pop());
+  expect(before).toEqual(['landscape.mp4', 'clip.webm']);
+  const total = (await state(page)).project.duration;
+  await clickTimeline(page, 'main', 3000);
+  await dragTimeline(page, 'main', 3000, total - 200);
+  const after = (await state(page)).project.videoClips!.map((c) => c.path.split('/').pop());
+  expect(after).toEqual(['clip.webm', 'landscape.mp4']);
+});
+
+test('music: added on its own lane, beat detection finds ~120 BPM', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'music-120bpm.m4a');
+  await page.locator('[data-testid="media-item"][data-name="music-120bpm.m4a"]').dblclick();
+  const s = await state(page);
+  expect(s.project.backgroundMusic?.length).toBe(1);
+  await clickTimeline(page, 'm:0', 1000);
+  expect((await state(page)).selection.kind).toBe('music');
+  await page.getByTestId('detect-beats').click();
+  await expect(page.getByTestId('bpm')).toContainText(/BPM/, { timeout: 30_000 });
+  const bpm = Number((await page.getByTestId('bpm').textContent())!.match(/(\d+(?:\.\d+)?)\s*BPM/)![1]);
+  expect(bpm).toBeGreaterThan(115);
+  expect(bpm).toBeLessThan(125);
+});
+
+test('subtitle styles: size and position update the project and the preview box', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await page.getByTestId('file-input').setInputFiles([fixture('french.srt')]);
+  await seekRuler(page, 1000);
+  const box = page.getByTestId('subtitle-box').first();
+  await expect(box).toBeVisible();
+  const h0 = (await box.boundingBox())!.height;
+  await box.click();
+  expect((await state(page)).selection.kind).toBe('cue');
+  const size = page.getByTestId('style-size');
+  await size.fill('90');
+  await size.blur();
+  await expect.poll(async () => (await state(page)).project.frenchStyle.size).toBe(90);
+  await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(h0 * 1.15);
+  await page.getByTestId('style-effect').selectOption('typewriter');
+  await expect.poll(async () => (await state(page)).project.frenchStyle).toMatchObject({ effect: 'typewriter' });
+});
+
+test('SRT/VTT import and SRT export round-trip', async ({ page }, info) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await page.getByTestId('file-input').setInputFiles([fixture('french.srt'), fixture('english.vtt')]);
+  await expect.poll(async () => (await state(page)).project.cues.filter((c) => c.language === 'en').length).toBeGreaterThan(0);
+  await page.getByTestId('menu-file').click();
+  await page.getByText('Export subtitles').hover();
+  const download = page.waitForEvent('download');
+  await page.getByTestId('export-srt-fr').click();
+  const path = info.outputPath('fr.srt');
+  await (await download).saveAs(path);
+  const norm = (s: string) => s.replace(/\r/g, '').trim();
+  expect(norm(readFileSync(path, 'utf8'))).toBe(norm(readFileSync(fixture('french.srt'), 'utf8')));
+});
+
+test('subtitle editing: text, split, merge, offset and search/replace', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await page.getByTestId('file-input').setInputFiles([fixture('french.srt')]);
+  await clickTimeline(page, 'l:fr', 1000);
+  const text = page.getByTestId('cue-text');
+  await text.fill('Salut <b>tout</b> le monde');
+  await text.press('ControlOrMeta+Enter');
+  let cue = (await state(page)).project.cues.find((c) => c.start === 500)!;
+  expect(cue.text).toBe('Salut <b>tout</b> le monde');
+  // Untrusted text is rendered as text, never as HTML.
+  expect(await page.locator('b', { hasText: 'tout' }).count()).toBe(0);
+  // Typing in the text field never triggers editor shortcuts.
+  await text.focus();
+  await page.keyboard.press('s');
+  await page.keyboard.press('Backspace');
+  expect((await state(page)).project.cues.length).toBeGreaterThan(1);
+  await page.getByTestId('timeline-canvas').click({ position: { x: 5, y: 5 } });
+  // Split with the playhead inside the cue.
+  await seekRuler(page, 1200);
+  await clickTimeline(page, 'l:fr', 1000);
+  await page.keyboard.press('s');
+  const fr = () => state(page).then((s) => s.project.cues.filter((c) => c.language === 'fr').sort((a, b) => a.start - b.start));
+  expect((await fr()).length).toBe(3);
+  // Merge the two halves back.
+  await clickTimeline(page, 'l:fr', 800);
+  await clickTimeline(page, 'l:fr', 1600, ['Shift']);
+  await page.getByTestId('timeline-canvas').click({ button: 'right', position: await (async () => { const b = (await page.getByTestId('timeline-canvas').boundingBox())!; const r = (await page.getByTestId('track-l:fr').boundingBox())!; return { x: 30, y: r.y - b.y + r.height / 2 }; })() });
+  await page.getByText('Merge subtitles').click();
+  expect((await fr()).length).toBe(2);
+  // Offset all French subtitles by +0.25 s.
+  const before = (await fr())[0].start;
+  await page.getByTestId('menu-subtitles').click();
+  await page.getByText('Shift timing…').click();
+  await page.getByTestId('offset-seconds').fill('0.25');
+  await page.getByTestId('offset-seconds').press('Enter');
+  await page.getByTestId('apply-offset').click();
+  expect((await fr())[0].start).toBe(before + 250);
+  // Search and replace.
+  await page.getByTestId('menu-subtitles').click();
+  await page.getByText('Search and replace…').click();
+  await page.getByTestId('find').fill('histoire');
+  await page.getByTestId('replace').fill('aventure');
+  await page.getByTestId('apply-replace').click();
+  await page.keyboard.press('Escape');
+  cue = (await fr()).find((c) => c.text.includes('aventure'))!;
+  expect(cue).toBeTruthy();
+});
+
+test('save, reopen after reload and relink media', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await page.getByTestId('file-input').setInputFiles([fixture('chinese.srt')]);
+  await page.keyboard.press('Escape');
+  await page.getByTestId('project-name').fill('Mon projet 测试');
+  await page.getByTestId('project-name').press('Tab');
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.getByTestId('toast-success')).toBeVisible();
+  const before = await state(page);
+  await page.waitForTimeout(1800); // autosave debounce
+  await page.reload();
+  await expect(page.getByTestId('project-title')).toHaveText('Mon projet 测试');
+  const after = await state(page);
+  expect(after.project.cues.map((c) => c.text)).toEqual(before.project.cues.map((c) => c.text));
+  expect(after.project.cues.map((c) => c.id)).toEqual(before.project.cues.map((c) => c.id));
+  expect(after.project.videoClips?.map((c) => c.id)).toEqual(before.project.videoClips?.map((c) => c.id));
+  // Files picked with <input type=file> cannot be reopened without the user: they show as offline …
+  await expect(page.locator('[data-testid="media-item"][data-name="landscape.mp4"]')).toHaveAttribute('data-status', /offline|permission|ready/);
+  if ((await page.locator('[data-testid="media-item"][data-name="landscape.mp4"]').getAttribute('data-status')) !== 'ready') {
+    await expect(page.getByTestId('missing-media')).toBeVisible();
+    // … and importing the same file relinks them.
+    await page.getByTestId('file-input').setInputFiles([fixture('landscape.mp4')]);
+    await expect(page.locator('[data-testid="media-item"][data-name="landscape.mp4"]')).toHaveAttribute('data-status', 'ready');
+    await expect(page.getByTestId('missing-media')).toBeHidden();
+  }
+  expect((await state(page)).media.length).toBe(1);
+});
+
+test('unsupported codec is reported and the editor keeps working', async ({ page }) => {
+  await openApp(page);
+  await page.getByTestId('file-input').setInputFiles([fixture('unsupported.avi')]);
+  const bad = page.locator('[data-testid="media-item"][data-name="unsupported.avi"]');
+  await expect(bad).toHaveAttribute('data-status', 'error');
+  await expect(bad).toContainText(/cannot decode|Unsupported/i);
+  expect((await state(page)).project.videoClips?.length ?? 0).toBe(0);
+  await importFiles(page, 'landscape.mp4');
+  expect((await state(page)).project.videoClips?.length).toBe(1);
+});
+
+test('memory cleanup: decoders are released when clips and projects go away', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'clip.webm');
+  await page.locator('[data-testid="media-item"][data-name="clip.webm"]').dblclick();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(1500);
+  await page.keyboard.press('Space');
+  await seekRuler(page, 7000);
+  const stats = () => page.evaluate(() => ({ ...(globalThis as unknown as { __vewStats: { openInputs: number; pictureSources: number } }).__vewStats }));
+  await expect.poll(async () => (await stats()).pictureSources).toBeGreaterThan(0);
+  const heap0 = await page.evaluate(() => (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0);
+  // Remove everything: new project.
+  page.once('dialog', (d) => void d.accept());
+  await page.getByTestId('menu-file').click();
+  await page.getByText('New project').click();
+  await expect.poll(async () => (await stats()).pictureSources, { timeout: 10_000 }).toBe(0);
+  await expect.poll(async () => (await stats()).openInputs, { timeout: 10_000 }).toBe(0);
+  test.info().annotations.push({ type: 'heap', description: `usedJSHeapSize before cleanup ${heap0}` });
+});
