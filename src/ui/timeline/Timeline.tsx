@@ -8,7 +8,8 @@ import { replacingClips } from '../../core/editing';
 import { movingLayerTrack, removingLayerTrack, settingLayerTrackFlags } from '../../core/layers';
 import { replacingMusic } from '../../core/music';
 import { clips, layers, music, removingSubtitleLanguage, setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
-import { t, formatTime, language } from '../../i18n';
+import { t, formatTime } from '../../i18n';
+import { confirmDialog } from '../ConfirmDialog';
 import { latestWaveform, thumbnails, waveformFor, PEAKS } from '../../media/analysis';
 import { deleteSelection, duplicateSelection, splitAtPlayhead, addSubtitle, mergeCues } from '../../state/actions';
 import { mediaForPath, useEditor, type MediaItem } from '../../state/store';
@@ -407,10 +408,12 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
       [p.cues.length - next.cues.length, '{0} subtitles'],
       [music(p).length - music(next).length, '{0} music clips'],
     ].filter(([n]) => (n as number) > 0).map(([n, key]) => t(key as string, n as number));
-    const message = parts.length
-      ? t('Delete the track "{0}"? This removes {1}. You can undo this with Ctrl/Cmd+Z.', row.label, new Intl.ListFormat(language() === 'zh' ? 'zh-CN' : language(), { type: 'conjunction' }).format(parts))
-      : t('Delete the track "{0}"? You can undo this with Ctrl/Cmd+Z.', row.label);
-    if (window.confirm(message)) apply(fn, { select: { kind: 'none', ids: [] } });
+    void confirmDialog({
+      title: t('Delete the track "{0}"?', row.label),
+      items: parts,
+      note: t('You can undo this with Ctrl/Cmd+Z.'),
+      confirmLabel: t('Delete track'),
+    }).then((ok) => { if (ok) apply(fn, { select: { kind: 'none', ids: [] } }); });
   };
   const deleteButton = (row: Row, fn: (p: Project) => Project) => (
     <IconButton label={row.locked ? t('Unlock the track to delete it') : t('Delete track')} disabled={row.locked} testId={`track-delete-${row.key}`}

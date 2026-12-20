@@ -1,5 +1,6 @@
 // Editor shell: toolbar, media panel | preview | inspector, timeline, status bar. Panels are resizable and
 // collapsible; sizes persist in preferences.
+import { ConfirmDialogHost } from './ConfirmDialog';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -164,6 +165,7 @@ export function App() {
         </div>
         <StatusBar />
         <Toasts />
+        <ConfirmDialogHost />
         <ExportDialog />
         <AiDialog />
         <SettingsDialog />

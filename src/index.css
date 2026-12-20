@@ -158,6 +158,8 @@ input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border: 0; bo
 .btn-primary { background: var(--color-accent-fill); border-color: var(--color-accent-fill); color: var(--ve-on-accent); }
 .btn-primary:hover:not(:disabled) { background: var(--ve-accent-fill-hover); border-color: var(--ve-accent-fill-hover); }
 .btn-danger { color: var(--color-danger); }
+.btn-danger-solid { background: color-mix(in srgb, var(--color-danger) 82%, #000); border-color: transparent; color: #fff; font-weight: 600; }
+.btn-danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 .menu { background: var(--ve-menu); border: 1px solid var(--ve-menu-border); border-radius: 8px; padding: 4px; min-width: 200px; box-shadow: 0 12px 32px var(--ve-shadow); z-index: 50; }
 .menu-item { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 5px; cursor: default; outline: none; }
 .menu-item[data-highlighted] { background: var(--color-accent-fill); color: var(--ve-on-accent); }

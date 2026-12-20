@@ -274,18 +274,23 @@ test('delete a timeline track: asks first, cancel keeps it, undo restores it, lo
   let s = await state(page);
   const fr = s.project.cues.filter((c) => c.language === 'fr' && !c.trackID).length;
   expect(fr).toBeGreaterThan(0);
-  const messages: string[] = [];
 
   // Cancel: nothing changes.
-  page.once('dialog', (d) => { messages.push(d.message()); void d.dismiss(); });
   await page.getByTestId('track-delete-l:fr').click();
-  expect(messages[0]).toContain(`${fr} subtitles`);
+  const dialog = page.getByTestId('confirm-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('confirm-title')).toHaveText('Delete the track "FR"?');
+  await expect(page.getByTestId('confirm-items')).toHaveText(`${fr} subtitles`);
+  // Cancel has the focus: Enter does not delete.
+  await expect(page.getByTestId('confirm-cancel')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
   expect((await state(page)).project.cues.filter((c) => c.language === 'fr').length).toBe(fr);
 
   // Confirm: the French row and its subtitles are gone; Chinese is untouched.
   const zh = s.project.cues.filter((c) => c.language === 'zh').length;
-  page.once('dialog', (d) => void d.accept());
   await page.getByTestId('track-delete-l:fr').click();
+  await page.getByTestId('confirm-ok').click();
   await expect(page.getByTestId('track-l:fr')).toHaveCount(0);
   s = await state(page);
   expect(s.project.cues.filter((c) => c.language === 'fr').length).toBe(0);
@@ -301,13 +306,13 @@ test('delete a timeline track: asks first, cancel keeps it, undo restores it, lo
   await expect(page.getByTestId('track-delete-l:zh')).toBeDisabled();
 
   // Music, then the main video track: the message names what goes with it (subtitles sit on the video's time).
-  page.once('dialog', (d) => void d.accept());
   await page.getByTestId('track-delete-m:0').click();
+  await page.getByTestId('confirm-ok').click();
   expect((await state(page)).project.backgroundMusic ?? []).toEqual([]);
   await page.getByTestId('track-l:zh').getByRole('button', { name: 'Unlock', exact: true }).click();
-  page.once('dialog', (d) => { messages.push(d.message()); void d.accept(); });
   await page.getByTestId('track-delete-main').click();
-  expect(messages.at(-1)).toMatch(/1 video clips and \d+ subtitles/);
+  await expect(page.getByTestId('confirm-items').locator('li')).toHaveText(['1 video clips', /^\d+ subtitles$/]);
+  await page.getByTestId('confirm-ok').click();
   s = await state(page);
   expect(s.project.videoClips ?? []).toEqual([]);
   await page.keyboard.press('ControlOrMeta+z');

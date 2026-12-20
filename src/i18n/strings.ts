@@ -639,13 +639,14 @@ export const FR: Record<string, string> = {
   "Whisper small · CPU only (slower)": "Whisper small · CPU uniquement (plus lent)",
   "Swap French / Chinese positions": "Inverser les positions français / chinois",
   "French and Chinese subtitles exchange their positions; fonts and colours stay": "Les sous-titres français et chinois échangent leur position ; polices et couleurs restent",
-  "Delete the track \"{0}\"? You can undo this with Ctrl/Cmd+Z.": "Supprimer la piste « {0} » ? Vous pouvez annuler avec Ctrl/Cmd+Z.",
   "Unlock the track to delete it": "Déverrouillez la piste pour la supprimer",
-  "Delete the track \"{0}\"? This removes {1}. You can undo this with Ctrl/Cmd+Z.": "Supprimer la piste « {0} » ? Cela supprime {1}. Vous pouvez annuler avec Ctrl/Cmd+Z.",
   "{0} video clips": "{0} clips vidéo",
   "{0} overlay clips": "{0} clips en superposition",
   "{0} subtitles": "{0} sous-titres",
   "{0} music clips": "{0} musiques",
+  "Delete the track \"{0}\"?": "Supprimer la piste « {0} » ?",
+  "You can undo this with Ctrl/Cmd+Z.": "Vous pouvez annuler avec Ctrl/Cmd+Z.",
+  "This will remove:": "Ceci supprimera :",
 };
 
 export const ZH: Record<string, string> = {
@@ -1286,11 +1287,12 @@ export const ZH: Record<string, string> = {
   "Whisper small · CPU only (slower)": "Whisper small · 仅 CPU（较慢）",
   "Swap French / Chinese positions": "交换法语 / 中文字幕位置",
   "French and Chinese subtitles exchange their positions; fonts and colours stay": "法语和中文字幕互换位置；字体和颜色保持不变",
-  "Delete the track \"{0}\"? You can undo this with Ctrl/Cmd+Z.": "删除轨道「{0}」？可以用 Ctrl/Cmd+Z 撤销。",
   "Unlock the track to delete it": "请先解锁该轨道再删除",
-  "Delete the track \"{0}\"? This removes {1}. You can undo this with Ctrl/Cmd+Z.": "删除轨道「{0}」？将删除 {1}。可以用 Ctrl/Cmd+Z 撤销。",
   "{0} video clips": "{0} 个视频片段",
   "{0} overlay clips": "{0} 个叠加片段",
   "{0} subtitles": "{0} 条字幕",
   "{0} music clips": "{0} 段音乐",
+  "Delete the track \"{0}\"?": "删除轨道「{0}」？",
+  "You can undo this with Ctrl/Cmd+Z.": "可以用 Ctrl/Cmd+Z 撤销。",
+  "This will remove:": "将删除：",
 };
