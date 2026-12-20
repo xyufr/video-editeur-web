@@ -309,7 +309,9 @@ export function Timeline() {
         <span className="tabular-nums" data-testid="timeline-duration">{formatTime(project.duration)}</span>
         <div className="flex-1" />
         <button className="btn !py-0.5" onClick={zoomFit}>{t('Fit')}</button>
+        {/* The slider zooms while held; releasing it goes back to the whole project (Fit). */}
         <input aria-label={t('Zoom')} type="range" className="!w-40" min={0} max={1} step={0.001} value={Math.log(pxPerSec) / Math.log(2000)}
+          onPointerDown={() => window.addEventListener('pointerup', zoomFit, { once: true })}
           onChange={(e) => { const v = Math.pow(2000, Number(e.target.value)); const anchor = playhead; setPxPerSec(Math.max(1, v)); setScroll(Math.max(0, anchor - (size.width / 2) / (Math.max(1, v) / 1000))); }} />
       </div>
     </div>

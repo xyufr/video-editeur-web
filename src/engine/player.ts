@@ -88,7 +88,7 @@ export class PreviewPlayer {
   seek(ms: number) {
     const p = this.project;
     this.ms = Math.max(0, p ? Math.min(ms, p.duration) : ms);
-    if (this.playing) this.restartAudio();
+    if (this.playing) this.restartAudio(this.ms);
     this.invalidate();
     this.events.time?.(this.ms);
   }
@@ -100,8 +100,10 @@ export class PreviewPlayer {
     this.ctx ??= new AudioContext({ sampleRate: OUTPUT_RATE, latencyHint: 'playback' });
     if (!this.gain) { this.gain = this.ctx.createGain(); this.gain.gain.value = this.volume; this.gain.connect(this.ctx.destination); }
     await this.ctx.resume();
+    if (this.playing) return; // a second play() while resume() was pending
     this.playing = true;
-    this.restartAudio();
+    // Start from the paused position: the clock fields still hold the previous playback session.
+    this.restartAudio(this.ms);
     this.events.playing?.(true);
   }
 
@@ -120,7 +122,7 @@ export class PreviewPlayer {
   private clockMs(): number {
     if (!this.playing || !this.ctx || !this.project) return this.ms;
     const elapsed = Math.max(0, this.ctx.currentTime - this.clockStart) * 1000;
-    return this.timelineStart + elapsed * speed(this.project);
+    return Math.min(this.project.duration, this.timelineStart + elapsed * speed(this.project));
   }
 
   private stopAudio() {
@@ -129,9 +131,10 @@ export class PreviewPlayer {
     this.nodes.clear();
   }
 
-  private restartAudio() {
+  /** Restarts the audio schedule and the clock at `from` (default: where the clock is now). */
+  private restartAudio(from?: number) {
     if (!this.ctx) return;
-    const now = this.playing ? this.clockMs() : this.ms;
+    const now = from ?? (this.playing ? this.clockMs() : this.ms);
     this.stopAudio();
     this.timelineStart = now;
     this.ms = now;

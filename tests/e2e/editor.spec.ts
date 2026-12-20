@@ -35,6 +35,25 @@ test('split at playhead, undo and redo', async ({ page }) => {
   expect(s.project.videoClips?.length).toBe(2);
 });
 
+test('play resumes from the playhead after a pause and a seek', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  const play = page.getByTestId('play');
+  await play.click();
+  await page.waitForTimeout(1200);
+  await play.click(); // pause
+  await page.waitForTimeout(1500); // the audio clock keeps running while paused
+  await seekRuler(page, 4000);
+  const from = (await state(page)).playhead;
+  await play.click();
+  await page.waitForTimeout(600);
+  const now = (await state(page)).playhead;
+  await play.click();
+  // Regression: playback restarted from the previous session's clock instead of the seek point.
+  expect(now).toBeGreaterThan(from);
+  expect(now).toBeLessThan(from + 1500);
+});
+
 test('trim the end of a clip by dragging its edge', async ({ page }) => {
   await openApp(page);
   await importFiles(page, 'landscape.mp4');
