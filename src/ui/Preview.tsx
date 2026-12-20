@@ -1,0 +1,208 @@
+// Preview: the shared renderer on a canvas, subtitle boxes that can be moved and resized like in the native
+// app, and the transport bar.
+import { Pause, Play, SkipBack, SkipForward, Subtitles, Volume2, VolumeX, SplitSquareHorizontal, Maximize } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { resizedFontSize, resizedTextBox } from '../core/geometry';
+import { applyStyleForCue, styleFor } from '../core/project';
+import type { Project, VideoClip } from '../core/types';
+import { PreviewPlayer, type PreviewQuality } from '../engine/player';
+import { projectSize } from '../engine/scene';
+import { fontRequests, type CueBox } from '../engine/subtitleRenderer';
+import { ensureFonts } from '../engine/fonts';
+import { formatTime, t } from '../i18n';
+import { resolverFor, useEditor, mediaForPath } from '../state/store';
+import { playerRef, step, togglePlay } from './playerBridge';
+import { IconButton, Select } from './primitives';
+
+/** The project with every colour effect neutralized (for the before/after comparison). */
+function withoutGrades(p: Project): Project {
+  const strip = (c: VideoClip): VideoClip => ({ ...c, look: undefined, effects: { brightness: 0, contrast: 1, saturation: 1, fadeIn: c.effects.fadeIn, fadeOut: c.effects.fadeOut } });
+  return { ...p, videoClips: p.videoClips?.map(strip), videoLayers: p.videoLayers?.map((l) => ({ ...l, clip: strip(l.clip) })) };
+}
+
+export function Preview() {
+  const project = useEditor((s) => s.project);
+  const media = useEditor((s) => s.media);
+  const luts = useEditor((s) => s.luts);
+  const quality = useEditor((s) => s.prefs.previewQuality);
+  const compositor = useEditor((s) => s.prefs.compositor);
+  const playhead = useEditor((s) => s.playhead);
+  const playing = useEditor((s) => s.playing);
+  const selection = useEditor((s) => s.selection);
+  const setPrefs = useEditor((s) => s.setPrefs);
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const areaRef = useRef<HTMLDivElement>(null);
+  const [area, setArea] = useState({ width: 640, height: 360 });
+  const [frame, setFrame] = useState<{ cueBoxes: CueBox[]; width: number; height: number; missing: string[]; renderMs: number }>({ cueBoxes: [], width: 1, height: 1, missing: [], renderMs: 0 });
+  const [muted, setMuted] = useState(false);
+  const [showSubs, setShowSubs] = useState(true);
+  const [compare, setCompare] = useState(false);
+  const [backend, setBackend] = useState('');
+
+  const output = useMemo(() => projectSize(project, (path) => {
+    const m = mediaForPath(media, path);
+    return m?.info?.width && m.info.height ? { width: m.info.width, height: m.info.height } : undefined;
+  }), [project, media]);
+
+  // Create the player once per canvas (and when the compositor preference changes).
+  useEffect(() => {
+    const host = canvasRef.current;
+    if (!host) return;
+    // A fresh canvas per player: a canvas keeps its first context type forever (and a disposed WebGL context
+    // cannot be reused), so remounts and renderer switches always start from a new element.
+    const canvas = document.createElement('canvas');
+    canvas.className = 'h-full w-full bg-black';
+    canvas.dataset.testid = 'preview-canvas';
+    host.appendChild(canvas);
+    const s = useEditor.getState();
+    const player = new PreviewPlayer(canvas, resolverFor(s.media, s.luts), {
+      time: (ms) => useEditor.getState().setPlayhead(ms),
+      playing: (v) => useEditor.getState().setPlaying(v),
+      frame: (f) => setFrame(f),
+      audioErrors: (errors) => console.warn('audio', errors),
+    });
+    playerRef.current = player;
+    setBackend(player.backend.backend);
+    player.setProject(s.project);
+    player.seek(s.playhead);
+    return () => { player.dispose(); canvas.remove(); if (playerRef.current === player) playerRef.current = null; };
+  }, [compositor]);
+
+  useEffect(() => { playerRef.current?.setResolver(resolverFor(media, luts)); }, [media, luts]);
+  useEffect(() => {
+    const p = compare ? withoutGrades(project) : project;
+    void ensureFonts(fontRequests(project)).then(() => playerRef.current?.invalidate());
+    playerRef.current?.setProject(p);
+  }, [project, compare]);
+  useEffect(() => { playerRef.current?.setOutputSize(output.width, output.height); }, [output]);
+  useEffect(() => { playerRef.current?.setQuality(quality); }, [quality]);
+  useEffect(() => { playerRef.current?.setVolume(muted ? 0 : 1); }, [muted]);
+  useEffect(() => { if (playerRef.current) { playerRef.current.showSubtitles = showSubs; playerRef.current.invalidate(); } }, [showSubs]);
+
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setArea({ width: el.clientWidth, height: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Fit the picture in the area.
+  const scale = Math.min(area.width / output.width, area.height / output.height);
+  const cssW = Math.max(1, Math.floor(output.width * scale)), cssH = Math.max(1, Math.floor(output.height * scale));
+  useEffect(() => { playerRef.current?.setDisplaySize(cssW, cssH); }, [cssW, cssH]);
+  const k = cssW / frame.width; // render px → CSS px
+
+  const missingNames = [...new Set(frame.missing)].map((p) => p.split(/[\\/]/).pop());
+
+  return (
+    <div className="flex h-full min-h-0 flex-col bg-window" data-testid="preview">
+      <div ref={areaRef} className="relative min-h-0 flex-1 overflow-hidden">
+        <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" style={{ width: cssW, height: cssH }}>
+          <div ref={canvasRef} className="h-full w-full" onClick={() => useEditor.getState().select({ kind: 'none', ids: [] })} />
+          {!playing && showSubs && frame.cueBoxes.map((box) => (
+            <SubtitleBox key={box.id} box={box} k={k} renderW={frame.width} renderH={frame.height} selected={selection.kind === 'cue' && selection.ids.includes(box.id)} />
+          ))}
+          {compare && <div className="absolute left-2 top-2 rounded bg-black/70 px-2 py-0.5 text-[11px]">{t('Before (no color grading)')}</div>}
+        </div>
+        {project.duration === 0 && (
+          <div className="absolute inset-0 flex items-center justify-center text-center text-muted">
+            <div><p className="text-[15px] text-ink">{t('Import a video, audio or image to start')}</p><p className="mt-1">{t('Files stay on this device. Nothing is uploaded.')}</p></div>
+          </div>
+        )}
+        {missingNames.length > 0 && (
+          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 rounded-md bg-danger/90 px-3 py-1 text-[12px] text-white" data-testid="missing-media">
+            {t('Media offline: {0}', missingNames.join(', '))}
+          </div>
+        )}
+      </div>
+      <div className="flex h-10 shrink-0 items-center gap-1 border-t border-grid bg-panel px-2">
+        <IconButton label={t('Previous frame')} shortcut="←" onClick={() => step(-1)}><SkipBack size={16} /></IconButton>
+        <IconButton label={playing ? t('Pause') : t('Play')} shortcut="Space" onClick={togglePlay} testId="play"><span>{playing ? <Pause size={18} /> : <Play size={18} />}</span></IconButton>
+        <IconButton label={t('Next frame')} shortcut="→" onClick={() => step(1)}><SkipForward size={16} /></IconButton>
+        <span className="ml-2 tabular-nums text-[12px]" data-testid="time"><span className="text-ink">{formatTime(playhead)}</span><span className="text-muted"> / {formatTime(project.duration)}</span></span>
+        <div className="flex-1" />
+        <IconButton label={compare ? t('Show after') : t('Compare before/after color')} active={compare} onClick={() => setCompare(!compare)}><SplitSquareHorizontal size={16} /></IconButton>
+        <IconButton label={showSubs ? t('Hide subtitles in preview') : t('Show subtitles in preview')} active={showSubs} onClick={() => setShowSubs(!showSubs)}><Subtitles size={16} /></IconButton>
+        <IconButton label={muted ? t('Unmute preview') : t('Mute preview')} onClick={() => setMuted(!muted)}>{muted ? <VolumeX size={16} /> : <Volume2 size={16} />}</IconButton>
+        <span className="w-28">
+          <Select<PreviewQuality> value={quality} testId="preview-quality" onChange={(v) => setPrefs({ previewQuality: v })} options={[
+            { value: 'auto', label: t('Auto quality') }, { value: 'full', label: t('Full') }, { value: 'half', label: '1/2' }, { value: 'quarter', label: '1/4' },
+          ]} />
+        </span>
+        <IconButton label={t('Full screen preview')} onClick={() => void areaRef.current?.requestFullscreen?.()}><Maximize size={16} /></IconButton>
+        <span className="ml-1 text-[11px] text-faint" title={t('Compositor back end and output size')}>{backend} · {output.width}×{output.height}</span>
+      </div>
+    </div>
+  );
+}
+
+function SubtitleBox({ box, k, renderW, renderH, selected }: { box: CueBox; k: number; renderW: number; renderH: number; selected: boolean }) {
+  const apply = useEditor((s) => s.apply);
+  const [ghost, setGhost] = useState<{ dx: number; dy: number; dw: number; dl: number; font?: number } | null>(null);
+  const r = box.rect;
+  const style: React.CSSProperties = {
+    left: (r.x + (ghost?.dx ?? 0) + (ghost?.dl ?? 0)) * k, top: (r.y + (ghost?.dy ?? 0)) * k,
+    width: Math.max(8, (r.width + (ghost?.dw ?? 0) - (ghost?.dl ?? 0)) * k), height: r.height * k,
+  };
+
+  const begin = (e: React.PointerEvent, kind: 'move' | 'left' | 'right' | 'corner') => {
+    e.stopPropagation();
+    e.preventDefault();
+    const s = useEditor.getState();
+    const cue = s.project.cues.find((c) => c.id === box.id);
+    if (!cue) return;
+    s.select({ kind: 'cue', ids: [cue.id] });
+    const startX = e.clientX, startY = e.clientY;
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const st = styleFor(s.project, cue);
+    const center = { x: (r.x + r.width / 2) * k, y: (r.y + r.height / 2) * k };
+    const handle = { x: (r.x + r.width) * k, y: (r.y + r.height) * k };
+    let last = { dx: 0, dy: 0 };
+    const move = (ev: PointerEvent) => {
+      const dx = (ev.clientX - startX) / k, dy = (ev.clientY - startY) / k;
+      last = { dx, dy };
+      if (kind === 'move') setGhost({ dx, dy, dw: 0, dl: 0 });
+      else if (kind === 'right') setGhost({ dx: 0, dy: 0, dw: dx, dl: 0 });
+      else if (kind === 'left') setGhost({ dx: 0, dy: 0, dw: 0, dl: dx });
+      else setGhost({ dx: 0, dy: 0, dw: 0, dl: 0, font: resizedFontSize(st.size, center, handle, { x: handle.x + (ev.clientX - startX), y: handle.y + (ev.clientY - startY) }) });
+    };
+    const up = () => {
+      target.removeEventListener('pointermove', move);
+      target.removeEventListener('pointerup', up);
+      setGhost(null);
+      const { dx, dy } = last;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+      const next = { ...st };
+      if (kind === 'move') {
+        next.x = Math.min(1, Math.max(0, st.x + dx / renderW));
+        next.y = Math.min(1, Math.max(0, st.y - dy / renderH));
+      } else if (kind === 'left' || kind === 'right') {
+        // Box in bottom-up coordinates for the native helper.
+        const bottomUp = { x: r.x, y: renderH - r.y - r.height, width: r.width, height: r.height };
+        const resized = resizedTextBox(bottomUp, dx, kind === 'left', renderW);
+        next.width = Math.min(1, Math.max(0.1, resized.width / renderW));
+        next.x = Math.min(1, Math.max(0, (resized.x + resized.width / 2) / renderW));
+      } else {
+        next.size = Math.round(resizedFontSize(st.size, center, handle, { x: handle.x + dx * k, y: handle.y + dy * k }));
+      }
+      apply((p) => applyStyleForCue(p, next, cue));
+    };
+    target.addEventListener('pointermove', move);
+    target.addEventListener('pointerup', up);
+  };
+
+  return (
+    <div className={`absolute cursor-move rounded-sm border ${selected ? 'border-accent' : 'border-transparent hover:border-white/50'}`} style={style}
+      data-testid="subtitle-box" onPointerDown={(e) => begin(e, 'move')}
+      onDoubleClick={() => document.getElementById('cue-text')?.focus()}>
+      {selected && <>
+        <span className="absolute -left-1 top-1/2 h-4 w-2 -translate-y-1/2 cursor-ew-resize rounded-sm bg-accent" onPointerDown={(e) => begin(e, 'left')} />
+        <span className="absolute -right-1 top-1/2 h-4 w-2 -translate-y-1/2 cursor-ew-resize rounded-sm bg-accent" onPointerDown={(e) => begin(e, 'right')} />
+        <span className="absolute -bottom-1.5 -right-1.5 h-3 w-3 cursor-nwse-resize rounded-full border border-black bg-accent" title={t('Drag to change the font size')} onPointerDown={(e) => begin(e, 'corner')} />
+      </>}
+      {ghost?.font !== undefined && <span className="absolute -top-6 right-0 rounded bg-black/80 px-1 text-[11px]">{Math.round(ghost.font)} pt</span>}
+    </div>
+  );
+}

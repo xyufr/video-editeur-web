@@ -1,0 +1,110 @@
+// Main-thread side of local AI. Audio is mixed from the timeline in bounded chunks (30 s with 5 s overlap),
+// sent to the worker one at a time, and the overlapping results are reconciled with the native rules.
+import { reconcileChunks, timedTextToCues, type TimedText } from '../core/subtitles';
+import type { Cue, Language, Project } from '../core/types';
+import { AudioReaders, mixTimeline } from '../engine/audio';
+import type { MediaResolver } from '../engine/render';
+import type { AiRequest, AiResponse } from '../workers/ai.worker';
+import { translationRoute, type LangCode, type Variant } from './catalog';
+
+const CHUNK_S = 30;
+const OVERLAP_S = 5;
+const RATE = 16000;
+
+type Req = AiRequest extends infer R ? R extends unknown ? Omit<R, 'id'> : never : never;
+
+class AiWorker {
+  private worker: Worker;
+  private nextId = 1;
+  private pending = new Map<number, { resolve: (r: AiResponse) => void; reject: (e: Error) => void; progress?: (r: Extract<AiResponse, { type: 'progress' }>) => void }>();
+  constructor(readonly variant: Variant) {
+    this.worker = new Worker(new URL('../workers/ai.worker.ts', import.meta.url), { type: 'module' });
+    this.worker.onmessage = (e: MessageEvent<AiResponse>) => {
+      const p = this.pending.get(e.data.id);
+      if (!p) return;
+      if (e.data.type === 'progress') { p.progress?.(e.data); return; }
+      this.pending.delete(e.data.id);
+      if (e.data.type === 'error') p.reject(new Error(e.data.message)); else p.resolve(e.data);
+    };
+    this.worker.onerror = (e) => { for (const p of this.pending.values()) p.reject(new Error(e.message || 'AI worker crashed')); this.pending.clear(); };
+  }
+  call(req: Req, progress?: (r: Extract<AiResponse, { type: 'progress' }>) => void, transfer: Transferable[] = []): Promise<Extract<AiResponse, { type: 'result' }>> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve: resolve as (r: AiResponse) => void, reject, progress });
+      this.worker.postMessage({ ...req, id }, transfer);
+    });
+  }
+  terminate() {
+    this.worker.terminate();
+    for (const p of this.pending.values()) p.reject(new Error('cancelled'));
+    this.pending.clear();
+  }
+}
+
+let shared: AiWorker | undefined;
+function worker(variant: Variant): AiWorker {
+  // The ONNX Runtime build is chosen per worker (WebGPU needs the asyncify build), so switch workers if needed.
+  if (shared && shared.variant !== variant) { shared.terminate(); shared = undefined; }
+  shared ??= new AiWorker(variant);
+  return shared;
+}
+/** Stops any running AI job immediately; the next job starts a fresh worker (and reloads the model). */
+export function cancelAi() { shared?.terminate(); shared = undefined; }
+
+export interface AiProgress { stage: 'audio' | 'loading' | 'transcribing' | 'translating'; done: number; total: number; detail?: string }
+
+/** Language label from the text itself (used when Whisper detects the language automatically). */
+export function guessTextLanguage(text: string): LangCode {
+  const han = (text.match(/[\u3400-\u9fff]/g) ?? []).length;
+  if (han > text.replace(/\s/g, '').length * 0.3) return 'zh';
+  const words = text.toLowerCase().match(/[\p{L}']+/gu) ?? [];
+  const fr = new Set(['le', 'la', 'les', 'de', 'des', 'du', 'et', 'est', 'un', 'une', 'je', 'vous', 'nous', 'que', 'qui', 'pas', 'pour', 'dans', 'ce', 'c\'est', 'il', 'elle', 'on', 'avec', 'mais', 'sur', 'à']);
+  const en = new Set(['the', 'and', 'is', 'of', 'to', 'a', 'in', 'that', 'it', 'you', 'i', 'we', 'this', 'for', 'with', 'are', 'was', 'not', 'on', 'but', 'have', 'be']);
+  let f = 0, e = 0;
+  for (const w of words) { if (fr.has(w)) f++; if (en.has(w)) e++; }
+  return f >= e ? 'fr' : 'en';
+}
+
+/** Transcribes the main video audio of the project (music excluded) to cues in timeline time. */
+export async function transcribeProject(p: Project, resolver: MediaResolver, options: { model: string; variant: Variant; language: LangCode | 'auto' }, onProgress: (p: AiProgress) => void): Promise<{ cues: Cue[]; language: Language; backend: string; audioErrors: string[] }> {
+  const speechOnly: Project = { ...p, backgroundMusic: [] };
+  const readers = new AudioReaders(resolver);
+  const w = worker(options.variant);
+  const duration = p.duration;
+  const chunks: TimedText[][] = [];
+  const step = (CHUNK_S - OVERLAP_S) * 1000;
+  const total = Math.max(1, Math.ceil(Math.max(1, duration - OVERLAP_S * 1000) / step));
+  const errors = new Set<string>();
+  let backend = '';
+  try {
+    for (let i = 0, start = 0; start < duration; i++, start += step) {
+      onProgress({ stage: 'audio', done: i, total });
+      const end = Math.min(duration, start + CHUNK_S * 1000);
+      const { data, errors: e } = await mixTimeline(speechOnly, readers, start, end, RATE);
+      e.forEach((x) => errors.add(x));
+      const mono = new Float32Array(data[0].length);
+      for (let k = 0; k < mono.length; k++) mono[k] = (data[0][k] + data[1][k]) * 0.5;
+      onProgress({ stage: 'transcribing', done: i, total });
+      const r = await w.call({ type: 'transcribe', model: options.model, variant: options.variant, audio: mono, offset: start / 1000, language: options.language }, (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'transcribing', done: i, total }), [mono.buffer]);
+      backend = r.backend;
+      chunks.push(r.segments?.[0] ?? []);
+      if (end >= duration) break;
+    }
+  } finally {
+    readers.dispose();
+  }
+  onProgress({ stage: 'transcribing', done: total, total });
+  const segments = reconcileChunks(chunks);
+  const language: Language = options.language === 'auto' ? guessTextLanguage(segments.map((s) => s.text).join(' ')) : options.language;
+  return { cues: timedTextToCues(segments, language, duration), language, backend, audioErrors: [...errors] };
+}
+
+/** Translates cue texts in order. The result has exactly one entry per input (empty when the model returned nothing). */
+export async function translateTexts(texts: string[], from: LangCode, to: LangCode, onProgress: (p: AiProgress) => void): Promise<{ texts: string[]; route: string[]; backend: string }> {
+  const route = translationRoute(from, to);
+  const w = worker('wasm');
+  const r = await w.call({ type: 'translate', models: route.map((m) => m.id), texts: texts.map((t) => t.replace(/\s*\n\s*/g, ' ')), batch: 8 },
+    (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'translating', done: pr.done, total: pr.total, detail: pr.stage }));
+  return { texts: r.texts ?? [], route: route.map((m) => m.id), backend: r.backend };
+}

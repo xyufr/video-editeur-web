@@ -1,0 +1,203 @@
+// Editor state (Zustand). Projects are immutable values: every edit commits a new Project and pushes the
+// previous one on the undo stack (snapshot undo, like the native EditorController). Edits that the core
+// rejects (EditError) leave the project untouched and show the translated message.
+import { create } from 'zustand';
+import type { CubeLUT } from '../core/lut';
+import { newProject } from '../core/project';
+import type { Project } from '../core/types';
+import { EditError, newId } from '../core/util';
+import type { MediaInfo, MediaKind } from '../media/probe';
+import type { ResolvedMedia, MediaResolver } from '../engine/render';
+import { detectLanguage, type Lang, tc } from '../i18n';
+
+export interface MediaItem {
+  id: string;
+  /** Path stored in the project (`local:<id>/<name>`). */
+  path: string;
+  name: string;
+  size: number;
+  lastModified: number;
+  type: string;
+  kind: MediaKind;
+  file?: File;
+  handle?: FileSystemFileHandle;
+  info?: MediaInfo;
+  status: 'probing' | 'ready' | 'offline' | 'error' | 'permission';
+  error?: string;
+}
+
+export type SelectionKind = 'none' | 'clip' | 'music' | 'cue';
+export interface Selection { kind: SelectionKind; ids: string[] }
+
+export interface Toast { id: number; kind: 'info' | 'error' | 'success' | 'warning'; text: string; action?: { label: string; run: () => void } }
+
+export type PanelId = 'media' | 'inspector' | 'timeline';
+
+export interface Prefs {
+  lang: Lang;
+  previewQuality: 'auto' | 'full' | 'half' | 'quarter';
+  snapping: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  timelineHeight: number;
+  collapsed: Partial<Record<PanelId, boolean>>;
+  showDiagnostics: boolean;
+  compositor: 'auto' | 'canvas2d';
+}
+
+const PREFS_KEY = 'vew.prefs.v1';
+
+function loadPrefs(): Prefs {
+  const defaults: Prefs = {
+    lang: detectLanguage(), previewQuality: 'auto', snapping: true, leftWidth: 280, rightWidth: 320, timelineHeight: 300,
+    collapsed: {}, showDiagnostics: false, compositor: 'auto',
+  };
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    return raw ? { ...defaults, ...(JSON.parse(raw) as Partial<Prefs>) } : defaults;
+  } catch { return defaults; }
+}
+
+export interface EditorState {
+  project: Project;
+  projectId: string;
+  projectName: string;
+  /** JSON of the last explicitly saved state (for the unsaved-changes indicator). */
+  savedJson: string;
+  revision: number;
+  past: Project[];
+  future: Project[];
+  media: MediaItem[];
+  luts: Record<string, CubeLUT>;
+  selection: Selection;
+  playhead: number;
+  playing: boolean;
+  prefs: Prefs;
+  toasts: Toast[];
+  inPoint?: number;
+  outPoint?: number;
+  dialog: null | 'export' | 'ai' | 'settings' | 'projects' | 'shortcuts' | 'about' | 'relink';
+  apply(fn: (p: Project) => Project, options?: { select?: Selection }): boolean;
+  replaceProject(p: Project, info: { id: string; name: string; savedJson?: string }): void;
+  undo(): void;
+  redo(): void;
+  setPlayhead(ms: number): void;
+  setPlaying(v: boolean): void;
+  select(sel: Selection): void;
+  toast(text: string, kind?: Toast['kind'], action?: Toast['action']): void;
+  dismissToast(id: number): void;
+  setPrefs(p: Partial<Prefs>): void;
+  setMedia(fn: (m: MediaItem[]) => MediaItem[]): void;
+  setLut(path: string, cube: CubeLUT): void;
+  setDialog(d: EditorState['dialog']): void;
+  setProjectName(name: string): void;
+  markSaved(): void;
+}
+
+let toastId = 1;
+const HISTORY_LIMIT = 200;
+
+const initialProject = newProject();
+
+export const useEditor = create<EditorState>((set, get) => ({
+  project: initialProject,
+  projectId: newId(),
+  projectName: '',
+  savedJson: JSON.stringify(initialProject),
+  revision: 0,
+  past: [],
+  future: [],
+  media: [],
+  luts: {},
+  selection: { kind: 'none', ids: [] },
+  playhead: 0,
+  playing: false,
+  prefs: loadPrefs(),
+  toasts: [],
+  dialog: null,
+
+  apply(fn, options) {
+    const before = get().project;
+    try {
+      const after = fn(before);
+      if (after === before) return true;
+      set((s) => ({
+        project: after,
+        past: [...s.past.slice(-HISTORY_LIMIT + 1), before],
+        future: [],
+        revision: s.revision + 1,
+        selection: options?.select ?? s.selection,
+      }));
+      return true;
+    } catch (error) {
+      const text = error instanceof EditError ? tc(error.key, error.args) : error instanceof Error ? error.message : String(error);
+      get().toast(text, 'error');
+      return false;
+    }
+  },
+
+  replaceProject(p, info) {
+    set((s) => ({ project: p, projectId: info.id, projectName: info.name, savedJson: info.savedJson ?? JSON.stringify(p), past: [], future: [], revision: s.revision + 1, selection: { kind: 'none', ids: [] }, playhead: 0 }));
+  },
+
+  undo() {
+    const { past, project, future } = get();
+    if (!past.length) return;
+    set((s) => ({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], revision: s.revision + 1 }));
+  },
+
+  redo() {
+    const { past, project, future } = get();
+    if (!future.length) return;
+    set((s) => ({ project: future[0], past: [...past, project], future: future.slice(1), revision: s.revision + 1 }));
+  },
+
+  setPlayhead: (ms) => set({ playhead: Math.max(0, ms) }),
+  setPlaying: (playing) => set({ playing }),
+  select: (selection) => set({ selection }),
+  toast(text, kind = 'info', action) {
+    const id = toastId++;
+    set((s) => ({ toasts: [...s.toasts.slice(-4), { id, kind, text, action }] }));
+    setTimeout(() => get().dismissToast(id), kind === 'error' ? 9000 : 5000);
+  },
+  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
+  setPrefs(p) {
+    const prefs = { ...get().prefs, ...p };
+    set({ prefs });
+    try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* storage full or disabled */ }
+  },
+  setMedia: (fn) => set((s) => ({ media: fn(s.media) })),
+  setLut: (path, cube) => set((s) => ({ luts: { ...s.luts, [path]: cube } })),
+  setDialog: (dialog) => set({ dialog }),
+  setProjectName: (projectName) => set({ projectName }),
+  markSaved: () => set((s) => ({ savedJson: JSON.stringify(s.project) })),
+}));
+
+export const isDirty = (s: EditorState) => s.savedJson !== JSON.stringify(s.project);
+
+const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+
+/** Resolve project media paths to local files. Paths from the native app are matched by file name (relink). */
+export function resolverFor(media: MediaItem[], luts: Record<string, CubeLUT>): MediaResolver {
+  const byPath = new Map<string, MediaItem>();
+  const byName = new Map<string, MediaItem>();
+  for (const m of media) {
+    if (!m.file) continue;
+    byPath.set(m.path, m);
+    if (!byName.has(m.name)) byName.set(m.name, m);
+  }
+  const resolve = (path: string) => byPath.get(path) ?? byName.get(baseName(path));
+  return {
+    media(path: string): ResolvedMedia | undefined {
+      const m = resolve(path);
+      if (!m?.file) return undefined;
+      const kind = m.kind === 'image' ? 'image' : m.kind === 'audio' ? 'audio' : 'video';
+      return { file: m.file, kind, width: m.info?.width, height: m.info?.height };
+    },
+    lut(path: string) { return luts[path] ?? luts[resolve(path)?.path ?? ''] ; },
+  };
+}
+
+export function mediaForPath(media: MediaItem[], path: string): MediaItem | undefined {
+  return media.find((m) => m.path === path) ?? media.find((m) => m.name === baseName(path));
+}

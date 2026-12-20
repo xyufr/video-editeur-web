@@ -11,3 +11,4 @@ public/ai-runtime/
 *.local
 .env
 .dev.vars
+.claude/
