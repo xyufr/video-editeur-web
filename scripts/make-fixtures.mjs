@@ -42,6 +42,30 @@ if (process.platform === 'darwin' && !existsSync(join(out, 'speech-fr.mp4'))) {
   } catch (e) { console.warn('speech fixture skipped:', e.message); }
 }
 
+// More synthetic speech for the Whisper small WebGPU tests (macOS "say" voices): English, Chinese, a portrait
+// French video, a 70-second French recording (three 30-second windows: chunk boundaries) and a speech-free clip.
+const speech = (voice, text, file, size = '640x360') => {
+  if (process.platform !== 'darwin' || existsSync(join(out, file))) return;
+  try {
+    const aiff = join(out, `${file}.aiff`);
+    execFileSync('say', ['-v', voice, '-o', aiff, text]);
+    execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x203040:size=${size}:rate=25`, '-i', aiff, '-shortest',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ar', '48000', join(out, file)], { stdio: 'inherit' });
+  } catch (e) { console.warn(`${file} skipped:`, e.message); }
+};
+speech('Samantha', 'Good morning everyone. Today we are going to visit the museum. It opens at nine o\'clock.', 'speech-en.mp4');
+speech('Tingting', '大家好。今天我们去参观博物馆。博物馆九点开门。', 'speech-zh.mp4');
+speech('Thomas', 'Bonjour et bienvenue. Cette vidéo est filmée en format vertical.', 'speech-fr-portrait.mp4', '720x1280');
+speech('Jacques', [
+  'Bonjour à tous et bienvenue dans cette visite de Paris.', 'Nous commençons notre promenade devant la cathédrale Notre-Dame.',
+  'Ensuite, nous traversons la Seine pour rejoindre le Quartier latin.', 'À midi, nous déjeunons dans un petit restaurant près du jardin du Luxembourg.',
+  'L\'après-midi, nous visitons le musée du Louvre et la pyramide de verre.', 'Le soir, nous montons au sommet de la tour Eiffel pour admirer la ville.',
+  'Les billets coûtent vingt-cinq euros pour les adultes.', 'Les enfants de moins de douze ans entrent gratuitement.',
+  'N\'oubliez pas de réserver vos places à l\'avance.', 'Merci de votre attention et bonne visite à tous.',
+].join(' [[slnc 1200]] '), 'speech-fr-long.mp4');
+ff(['-f', 'lavfi', '-i', 'color=c=0x102030:size=640x360:rate=25:duration=8', '-f', 'lavfi', '-i', "aevalsrc='0.3*sin(2*PI*220*t)*sin(2*PI*0.5*t)':s=48000:d=8",
+  '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac'], 'music-only.mp4');
+
 writeFileSync(join(out, 'french.srt'), '1\n00:00:00,500 --> 00:00:02,000\nBonjour à tous\n\n2\n00:00:02,000 --> 00:00:04,500\nUne histoire commence\n');
 writeFileSync(join(out, 'chinese.srt'), '1\n00:00:00,500 --> 00:00:02,000\n大家好\n\n2\n00:00:02,000 --> 00:00:04,500\n故事开始了\n');
 writeFileSync(join(out, 'english.vtt'), 'WEBVTT\n\n00:00.500 --> 00:02.000\nHello everyone\n\n00:02.000 --> 00:04.500\nA story begins\n');

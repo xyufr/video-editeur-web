@@ -287,14 +287,38 @@ function gradientFill(ctx: Ctx2D, l: Layout, s: SubtitleStyle, dy: number, progr
   return true;
 }
 
+/**
+ * Vertical shifts that keep simultaneous subtitles from overlapping (e.g. a Chinese line that wraps to two lines
+ * under the French one in a 9:16 frame). Boxes are taken from the bottom up; a box that overlaps one below it
+ * (horizontally and vertically) moves up just above it, never past the top of the picture. Order and every
+ * other geometry are unchanged, and preview and export share this function.
+ */
+export function collisionShifts(rects: Rect[], H: number): number[] {
+  const gap = 4 * (H / 1080);
+  const order = rects.map((_, i) => i).sort((a, b) => (rects[b].y + rects[b].height) - (rects[a].y + rects[a].height));
+  const placed: Rect[] = [];
+  const shifts = rects.map(() => 0);
+  for (const i of order) {
+    const r = { ...rects[i] };
+    for (const below of placed) {
+      const overlapX = r.x < below.x + below.width && below.x < r.x + r.width;
+      if (overlapX && r.y + r.height > below.y - gap && r.y < below.y + below.height) r.y = Math.max(0, below.y - gap - r.height);
+    }
+    shifts[i] = r.y - rects[i].y;
+    placed.push(r);
+  }
+  return shifts;
+}
+
 /** Draw the given cues onto a canvas of W×H pixels. Returns the edit boxes for hit testing. */
 export function drawSubtitles(ctx: Ctx2D, items: SubtitleItem[], ms: number, W: number, H: number): CueBox[] {
   const boxes: CueBox[] = [];
   const scale = H / 1080;
-  for (const { cue, style: s } of items) {
+  const shifts = items.length > 1 ? collisionShifts(items.map(({ cue, style }) => layoutCue(ctx, cue.text, style, W, H).rect), H) : [0];
+  for (const [index, { cue, style: s }] of items.entries()) {
     const l = layoutCue(ctx, cue.text, s, W, H);
     const progress = phase(s.effect, cue, ms);
-    const dy = verticalOffset(s.effect, l.fontSize, progress, l.rect, H);
+    const dy = verticalOffset(s.effect, l.fontSize, progress, l.rect, H) + shifts[index];
     const rect = { ...l.rect, y: l.rect.y + dy };
     boxes.push({ id: cue.id, rect, textRect: { ...l.textRect, y: l.textRect.y + dy }, lines: lineRects(l, dy) });
     ctx.save();

@@ -3,15 +3,19 @@
  * - Fonts and the ONNX Runtime files are cached the first time they are used (same origin only).
  * - Never caches user media, projects, exports or AI model weights (Whisper/OPUS-MT live in their own
  *   "vew-models-v1" cache and SMaLL-100 chunks in OPFS/IndexedDB, both managed by the app, never touched here).
- * - SMaLL-100's small runtime files (worker/translator modules, ONNX Runtime .mjs/.wasm, manifest) are cached on
- *   first use so translation works offline; its model chunks (*.partNNN, 250 MB) are never cached here.
+ * - The self-hosted models' runtime files (Transformers.js / translator modules, ONNX Runtime .mjs/.wasm, versioned
+ *   manifests) are cached on first use so transcription and translation work offline; model chunks under
+ *   /models/ (*.partNNN, 740 MB in all) are never cached here. /models/catalog.json is network-first.
  * - A new version waits until the user accepts the update prompt; it never reloads the page by itself. */
 const VERSION = '__VERSION__';
 const SHELL = `vew-shell-${VERSION}`;
 const RUNTIME = 'vew-runtime-v1';
 const PRECACHE = __PRECACHE__;
 const RUNTIME_PREFIXES = ['/fonts/', '/ai-runtime/', '/icons/', '/models/'];
-const NEVER_CACHE = /\.part\d+$/;
+// Model chunks (hundreds of MB) live in OPFS/IndexedDB, managed by the app: never in this cache.
+const NEVER_CACHE = /^\/models\/.*\.part\d+$/;
+// Revalidated metadata: the catalog lists the current releases and must never be served stale.
+const NETWORK_FIRST = ['/models/catalog.json', '/version.json'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(SHELL).then((c) => c.addAll(PRECACHE)));
@@ -41,6 +45,19 @@ self.addEventListener('fetch', (event) => {
         const hit = (await caches.match('/', { cacheName: SHELL })) ?? (await caches.match('/index.html', { cacheName: SHELL }));
         if (!hit) return Response.error();
         return hit.redirected ? new Response(await hit.blob(), { status: 200, headers: hit.headers }) : hit;
+      }
+    })());
+    return;
+  }
+  if (NETWORK_FIRST.includes(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(RUNTIME);
+      try {
+        const res = await fetch(req, { cache: 'no-cache' });
+        if (res.ok && res.type === 'basic' && /json/.test(res.headers.get('content-type') ?? '')) await cache.put(url.pathname, res.clone());
+        return res;
+      } catch {
+        return (await cache.match(url.pathname)) ?? Response.error();
       }
     })());
     return;

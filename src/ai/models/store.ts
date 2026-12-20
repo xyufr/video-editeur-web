@@ -1,17 +1,17 @@
-// Persistent local storage of the SMaLL-100 chunks, used by the main thread (download, import, delete) and
-// by the translation worker (load). One backend per browser, never both, so the model is stored once:
-//   1. OPFS (origin private file system): <root>/vew-models/small100-fr-zh-en/v1/<chunk>, plus record.json
-//   2. IndexedDB "vew-small100" when OPFS writing is unavailable.
-// Keys are versioned (small100-fr-zh-en/v1/…). The service worker never caches chunks, and chunks are fetched
-// with cache: 'no-store', so the HTTP cache does not keep a second copy. User projects live elsewhere
-// (IndexedDB "vew"), and nothing here ever touches them.
-import { SMALL100_ID, type Small100Manifest } from './meta';
+// Persistent local storage of model chunks, shared by every self-hosted model. Used by the main thread
+// (download, import, delete) and by the inference workers (load). One backend per browser, never both, so a
+// model is stored once:
+//   1. OPFS (origin private file system): <root>/vew-models/<model id>/<version>/<chunk>, plus record.json
+//   2. IndexedDB "vew-model-chunks" (keys <model id>/<version>/<chunk>) when OPFS writing is unavailable.
+// The service worker never caches chunks, and chunks are fetched with cache: 'no-store', so the HTTP cache does
+// not keep a second copy. User projects live elsewhere (IndexedDB "vew"), and nothing here ever touches them.
+import { pathFromStorage, storageName, type ModelManifest } from './types';
 
-export interface InstallRecord {
+export interface InstallRecord<M extends ModelManifest = ModelManifest> {
   id: string;
   version: string;
   manifestSha: string;
-  manifest: Small100Manifest;
+  manifest: M;
   /** Chunks stored and verified (path → SHA-256). */
   verified: Record<string, string>;
   /** True only when every chunk and every reconstructed file was verified. */
@@ -19,6 +19,9 @@ export interface InstallRecord {
   installedAt?: number;
   /** Source of the files: downloaded from this site, or imported from disk. */
   source?: 'download' | 'import';
+  /** Last full verification and last use by an inference worker (ms since epoch). */
+  verifiedAt?: number;
+  lastUsedAt?: number;
 }
 
 export interface ChunkStore {
@@ -47,11 +50,11 @@ async function opfsWritable(): Promise<boolean> {
 
 class OpfsStore implements ChunkStore {
   readonly kind = 'opfs' as const;
-  constructor(private version: string) {}
+  constructor(private id: string, private version: string) {}
   private async dir(create: boolean): Promise<FileSystemDirectoryHandle | null> {
     try {
       let d = await navigator.storage.getDirectory();
-      for (const name of ['vew-models', SMALL100_ID, this.version]) d = await d.getDirectoryHandle(name, { create });
+      for (const name of ['vew-models', this.id, this.version]) d = await d.getDirectoryHandle(name, { create });
       return d;
     } catch (e) {
       if ((e as DOMException).name === 'NotFoundError') return null;
@@ -62,7 +65,7 @@ class OpfsStore implements ChunkStore {
     const d = await this.dir(false);
     if (!d) return null;
     try {
-      const f = await (await d.getFileHandle(path)).getFile();
+      const f = await (await d.getFileHandle(storageName(path))).getFile();
       return new Uint8Array(await f.arrayBuffer());
     } catch (e) {
       if ((e as DOMException).name === 'NotFoundError') return null;
@@ -71,20 +74,20 @@ class OpfsStore implements ChunkStore {
   }
   async write(path: string, data: Uint8Array<ArrayBuffer>) {
     const d = (await this.dir(true))!;
-    const h = await d.getFileHandle(path, { create: true });
+    const h = await d.getFileHandle(storageName(path), { create: true });
     const w = await h.createWritable();
     try { await w.write(data); await w.close(); } catch (e) { await w.abort().catch(() => {}); throw e; }
   }
   async remove(path: string) {
     const d = await this.dir(false);
-    if (d) await d.removeEntry(path).catch(() => {});
+    if (d) await d.removeEntry(storageName(path)).catch(() => {});
   }
   async list() {
     const d = await this.dir(false);
     const out: { path: string; size: number }[] = [];
     if (!d) return out;
     for await (const [name, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) {
-      if (h.kind === 'file' && name !== RECORD) out.push({ path: name, size: (await (h as FileSystemFileHandle).getFile()).size });
+      if (h.kind === 'file' && name !== RECORD) out.push({ path: pathFromStorage(name), size: (await (h as FileSystemFileHandle).getFile()).size });
     }
     return out;
   }
@@ -96,13 +99,13 @@ class OpfsStore implements ChunkStore {
   async writeRecord(r: InstallRecord) { await this.write(RECORD, new TextEncoder().encode(JSON.stringify(r)) as Uint8Array<ArrayBuffer>); }
   async clear() {
     try {
-      const parent = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle(SMALL100_ID);
+      const parent = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle(this.id);
       await parent.removeEntry(this.version, { recursive: true });
     } catch { /* nothing stored */ }
   }
 }
 
-const IDB_NAME = 'vew-small100';
+const IDB_NAME = 'vew-model-chunks';
 function idb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(IDB_NAME, 1);
@@ -122,8 +125,8 @@ function tx<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T
 
 class IdbStore implements ChunkStore {
   readonly kind = 'idb' as const;
-  constructor(private version: string) {}
-  private key(path: string) { return `${SMALL100_ID}/${this.version}/${path}`; }
+  constructor(private id: string, private version: string) {}
+  private key(path: string) { return `${this.id}/${this.version}/${path}`; }
   async read(path: string) {
     const v = await tx<ArrayBuffer | undefined>('readonly', (s) => s.get(this.key(path)) as IDBRequest<ArrayBuffer | undefined>);
     return v ? new Uint8Array(v) : null;
@@ -162,35 +165,36 @@ const stores = new Map<string, Promise<ChunkStore>>();
  * The store for a model version. In workers (read only) OPFS is used when it holds the record; otherwise the
  * IndexedDB store. On the main thread OPFS is chosen when it supports writing.
  */
-export function chunkStore(version: string): Promise<ChunkStore> {
-  let s = stores.get(version);
+export function chunkStore(id: string, version: string): Promise<ChunkStore> {
+  const key = `${id}/${version}`;
+  let s = stores.get(key);
   if (!s) {
     s = (async () => {
       const inWorker = typeof window === 'undefined';
       if (inWorker) {
-        const opfs = new OpfsStore(version);
+        const opfs = new OpfsStore(id, version);
         try { if (await opfs.readRecord()) return opfs; } catch { /* no OPFS */ }
-        if (typeof indexedDB !== 'undefined') return new IdbStore(version);
+        if (typeof indexedDB !== 'undefined') return new IdbStore(id, version);
         return opfs;
       }
-      if (await opfsWritable()) return new OpfsStore(version);
-      return new IdbStore(version);
+      if (await opfsWritable()) return new OpfsStore(id, version);
+      return new IdbStore(id, version);
     })();
-    stores.set(version, s);
+    stores.set(key, s);
   }
   return s;
 }
 
 /** Removes every stored copy of a version from both backends (used by Delete, and for old versions). */
-export async function purgeVersion(version: string): Promise<void> {
-  await new OpfsStore(version).clear().catch(() => {});
-  if (typeof indexedDB !== 'undefined') await new IdbStore(version).clear().catch(() => {});
+export async function purgeVersion(id: string, version: string): Promise<void> {
+  await new OpfsStore(id, version).clear().catch(() => {});
+  if (typeof indexedDB !== 'undefined') await new IdbStore(id, version).clear().catch(() => {});
 }
 
-/** Versions present in OPFS (to find and remove older releases after an update). */
-export async function storedVersions(): Promise<string[]> {
+/** Versions of a model present in OPFS (to find and remove older releases after an update). */
+export async function storedVersions(id: string): Promise<string[]> {
   try {
-    const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle(SMALL100_ID);
+    const d = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle(id);
     const out: string[] = [];
     for await (const [name, h] of (d as unknown as { entries(): AsyncIterable<[string, FileSystemHandle]> }).entries()) if (h.kind === 'directory') out.push(name);
     return out;

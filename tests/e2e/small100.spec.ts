@@ -54,7 +54,8 @@ test('A: SMaLL-100 is listed; nothing is downloaded until the user confirms; rea
   await openModels();
   await expect(card()).toContainText('SMaLL-100');
   await expect(page.getByTestId('small100-size')).toContainText('249.6 MB (238.0 MiB)');
-  await expect(page.getByTestId('small100-badge')).toBeVisible();
+  // Recommended as part of the bundle (Whisper small + SMaLL-100).
+  await expect(page.getByTestId('bundle-small100')).toContainText('SMaLL-100');
   await expect(card()).toHaveAttribute('data-status', 'not-installed');
   expect(partRequests()).toEqual([]);
   // Throttle so pause can be exercised mid-download (real transfer, real bytes).

@@ -7,6 +7,8 @@ import { t } from '../i18n';
 import type { MediaResolver } from '../engine/render';
 import type { AiRequest, AiResponse } from '../workers/ai.worker';
 import { translationRoute, type LangCode, type Variant } from './catalog';
+import { WHISPER_SMALL } from './models/registry';
+import { deviceLabel, whisperProvider } from './whisper/provider';
 
 const CHUNK_S = 30;
 const OVERLAP_S = 5;
@@ -51,7 +53,9 @@ function worker(variant: Variant): AiWorker {
   return shared;
 }
 /** Stops any running AI job immediately; the next job starts a fresh worker (and reloads the model). */
-export function cancelAi() { shared?.terminate(); shared = undefined; }
+export function cancelAi() { shared?.terminate(); shared = undefined; whisperProvider().terminate(); }
+/** Frees the self-hosted Whisper GPU session (before loading the translation model). */
+export const releaseWhisper = () => whisperProvider().release();
 
 export interface AiProgress { stage: 'audio' | 'loading' | 'transcribing' | 'translating'; done: number; total: number; detail?: string }
 
@@ -67,37 +71,59 @@ export function guessTextLanguage(text: string): LangCode {
   return f >= e ? 'fr' : 'en';
 }
 
+export interface TranscribeOptions {
+  model: string;
+  variant: Variant;
+  language: LangCode | 'auto';
+  /** Part of the timeline to transcribe (ms); the whole timeline when absent. */
+  range?: { start: number; end: number };
+}
+
 /** Transcribes the main video audio of the project (music excluded) to cues in timeline time. */
-export async function transcribeProject(p: Project, resolver: MediaResolver, options: { model: string; variant: Variant; language: LangCode | 'auto' }, onProgress: (p: AiProgress) => void): Promise<{ cues: Cue[]; language: Language; backend: string; audioErrors: string[] }> {
+export async function transcribeProject(p: Project, resolver: MediaResolver, options: TranscribeOptions, onProgress: (p: AiProgress) => void): Promise<{ cues: Cue[]; language: Language; backend: string; audioErrors: string[] }> {
   const speechOnly: Project = { ...p, backgroundMusic: [] };
   const sources = [...(p.videoClips ?? []).map((c) => c.path), ...(p.videoLayers ?? []).map((l) => l.clip.path)];
   if (!sources.length) throw new Error(t('There is no video or audio on the timeline'));
   const offline = [...new Set(sources.filter((path) => !resolver.media(path)).map((path) => path.split('/').pop()))];
   if (offline.length === new Set(sources).size) throw new Error(t('The media is offline: {0}. Import the files again to relink them.', offline.join(', ')));
   const readers = new AudioReaders(resolver);
-  const w = worker(options.variant);
+  // The self-hosted Whisper small runs in its own WebGPU worker; the other models in the Transformers.js worker.
+  const selfHosted = options.model === WHISPER_SMALL.id;
+  const w = selfHosted ? undefined : worker(options.variant);
+  const asr = selfHosted ? whisperProvider() : undefined;
   const duration = p.duration;
+  const from = Math.max(0, Math.min(duration, options.range?.start ?? 0));
+  const until = Math.max(from, Math.min(duration, options.range?.end ?? duration));
   const chunks: TimedText[][] = [];
   const step = (CHUNK_S - OVERLAP_S) * 1000;
-  const total = Math.max(1, Math.ceil(Math.max(1, duration - OVERLAP_S * 1000) / step));
+  const total = Math.max(1, Math.ceil(Math.max(1, until - from - OVERLAP_S * 1000) / step));
   const errors = new Set<string>();
   let backend = '';
   // 'auto': Whisper identifies the language on the first chunk with sound; later chunks reuse it.
   let detected: LangCode | undefined = options.language === 'auto' ? undefined : options.language;
   try {
-    for (let i = 0, start = 0; start < duration; i++, start += step) {
+    for (let i = 0, start = from; start < until; i++, start += step) {
       onProgress({ stage: 'audio', done: i, total });
-      const end = Math.min(duration, start + CHUNK_S * 1000);
+      const end = Math.min(until, start + CHUNK_S * 1000);
       const { data, errors: e } = await mixTimeline(speechOnly, readers, start, end, RATE);
       e.forEach((x) => errors.add(x));
       const mono = new Float32Array(data[0].length);
       for (let k = 0; k < mono.length; k++) mono[k] = (data[0][k] + data[1][k]) * 0.5;
       onProgress({ stage: 'transcribing', done: i, total });
-      const r = await w.call({ type: 'transcribe', model: options.model, variant: options.variant, audio: mono, offset: start / 1000, language: detected ?? 'auto' }, (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'transcribing', done: i, total }), [mono.buffer]);
-      backend = r.backend;
-      detected ??= r.language;
-      chunks.push(r.segments?.[0] ?? []);
-      if (end >= duration) break;
+      if (asr) {
+        const mode = options.variant === 'webgpu' ? 'gpu' : 'cpu';
+        if (!asr.isLoaded(mode)) onProgress({ stage: 'loading', done: i, total });
+        const r = await asr.transcribe(mono, start / 1000, detected ?? 'auto', mode, undefined, (loaded, all) => onProgress({ stage: 'loading', done: i, total, detail: `${Math.round((loaded / all) * 100)}%` }));
+        backend = `Whisper small FP16 · ${deviceLabel(r.device)}`;
+        detected ??= r.language;
+        chunks.push(r.segments);
+      } else {
+        const r = await w!.call({ type: 'transcribe', model: options.model, variant: options.variant, audio: mono, offset: start / 1000, language: detected ?? 'auto' }, (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'transcribing', done: i, total }), [mono.buffer]);
+        backend = r.backend;
+        detected ??= r.language;
+        chunks.push(r.segments?.[0] ?? []);
+      }
+      if (end >= until) break;
     }
   } finally {
     readers.dispose();
@@ -105,7 +131,7 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
   onProgress({ stage: 'transcribing', done: total, total });
   const segments = reconcileChunks(chunks);
   const language: Language = detected ?? (options.language === 'auto' ? guessTextLanguage(segments.map((s) => s.text).join(' ')) : options.language);
-  return { cues: timedTextToCues(segments, language, duration), language, backend, audioErrors: [...errors] };
+  return { cues: timedTextToCues(segments, language, until).filter((c) => c.end > from), language, backend, audioErrors: [...errors] };
 }
 
 /** Translates cue texts in order. The result has exactly one entry per input (empty when the model returned nothing). */

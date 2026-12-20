@@ -112,7 +112,7 @@ translates only what is missing.
 
 1. Put the new release in a new directory, `models/small100-fr-zh-en/v2/`. Never change `v1` in place.
 2. Update `SMALL100_VERSION`, `SMALL100_MANIFEST_SHA256` and `SMALL100_BYTES_HINT` in `meta.ts`, the expected
-   values in `scripts/verify-small100-model.mjs`, and `scripts/install-small100.mjs` (ZIP hash and size).
+   values in `scripts/models.config.mjs` (used by `scripts/verify-models.mjs` and `scripts/install-models.mjs`, including the ZIP hash and size).
 3. Users with v1 see *A new version of the model is available* and *Update*. v1 is removed only after v2 is
    completely installed and verified.
 4. Run `npm run build` (verifies dist), the unit and E2E tests, deploy, then

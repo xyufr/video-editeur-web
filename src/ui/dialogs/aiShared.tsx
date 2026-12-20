@@ -1,5 +1,6 @@
 // Pieces shared by the Translate and Bilingual panels and the per-subtitle Retranslate action.
-import { translationRoute, type LangCode, type Variant } from '../../ai/catalog';
+import { MODELS, translationRoute, type LangCode, type Variant } from '../../ai/catalog';
+import { WHISPER_SMALL } from '../../ai/models/registry';
 import { translateTexts, type AiProgress } from '../../ai/client';
 import { small100Manager } from '../../ai/small100/download';
 import { small100Provider } from '../../ai/small100/provider';
@@ -10,7 +11,32 @@ import { t } from '../../i18n';
 import { useEditor } from '../../state/store';
 import { resolveEngine, type Engine, type EngineChoice } from '../../state/translation';
 import { Row, Select } from '../primitives';
-import { exactSize, useSmall100 } from './Small100Card';
+import { exactSize, useModel } from './ModelCard';
+import { useCapabilities } from './ModelHub';
+import { useSmall100 } from './Small100Card';
+
+export interface AsrChoice { key: string; id: string; variant: Variant; label: string; rank: number }
+
+/**
+ * Speech-recognition models that can run now: the self-hosted Whisper small (WebGPU FP16) first, then models
+ * installed by earlier versions (imported or already stored), WebGPU before WASM and larger before smaller.
+ */
+export function useAsrChoices(ready: (id: string, v: Variant) => boolean, webgpu: boolean): AsrChoice[] {
+  const whisper = useModel(WHISPER_SMALL);
+  const caps = useCapabilities();
+  const out: AsrChoice[] = [];
+  if (whisper.status === 'installed') {
+    if (caps?.whisperGpu) out.push({ key: `${WHISPER_SMALL.id}|webgpu`, id: WHISPER_SMALL.id, variant: 'webgpu', label: t('Whisper small · GPU (recommended)'), rank: 100 });
+    out.push({ key: `${WHISPER_SMALL.id}|wasm`, id: WHISPER_SMALL.id, variant: 'wasm', label: t('Whisper small · CPU only (slower)'), rank: 50 });
+  }
+  for (const m of MODELS.filter((x) => x.kind === 'asr')) {
+    for (const v of Object.keys(m.variants) as Variant[]) {
+      if (!ready(m.id, v) || (v === 'webgpu' && !webgpu)) continue;
+      out.push({ key: `${m.id}|${v}`, id: m.id, variant: v, label: `${m.title} · ${v === 'webgpu' ? 'WebGPU' : 'WASM'} · ${t('imported')}`, rank: (m.id === 'whisper-small' ? 30 : m.id === 'whisper-base' ? 20 : 10) + (v === 'webgpu' ? 5 : 0) });
+    }
+  }
+  return out.sort((a, b) => b.rank - a.rank);
+}
 
 export const LANG_LABEL = () => ({ fr: t('French'), en: t('English'), zh: t('Chinese') }) as Record<LangCode, string>;
 

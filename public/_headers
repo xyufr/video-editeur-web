@@ -5,7 +5,7 @@
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data: https://huggingface.co https://*.huggingface.co https://*.hf.co; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' blob: data:; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'; manifest-src 'self'
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
@@ -28,11 +28,20 @@
 /manifest.webmanifest
   Cache-Control: no-cache
 
-# SMaLL-100 FR/ZH/EN model (versioned directory; chunks are SHA-256 checked by the app).
+# Self-hosted AI models. Every release lives in its own versioned directory whose files never change (the app
+# pins each manifest's SHA-256 and checks every chunk), so they are immutable. The catalog is revalidated.
 # Cross-Origin-Resource-Policy: same-origin comes from the /* rule (a second copy would be joined into an invalid value).
 /models/*
-  Cache-Control: public, max-age=604800
   X-Robots-Tag: noindex
+
+/models/catalog.json
+  Cache-Control: no-cache
+
+/models/whisper-small/webgpu-fp16/v1/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/models/small100-fr-zh-en/v1/*
+  Cache-Control: public, max-age=31536000, immutable
 
 # Standalone model test page: it ships with one inline module script, allowed by its hash only. The site-wide
 # CSP is detached for this one path and replaced by the same policy plus that hash (no 'unsafe-inline').

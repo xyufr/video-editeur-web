@@ -310,3 +310,13 @@ export function subtitleFiles(p: Project): { language: Language; cues: Cue[] }[]
     return list.length ? [{ language, cues: list }] : [];
   });
 }
+
+/** Swaps where French and Chinese subtitles sit (position and safe margin only; fonts and colours stay). */
+export function swapBilingualOrder(p: Project): Project {
+  const move = (to: SubtitleStyle, from: SubtitleStyle): SubtitleStyle => {
+    const next = { ...to, x: from.x, y: from.y };
+    if (from.safeMargin === undefined) delete next.safeMargin; else next.safeMargin = from.safeMargin;
+    return next;
+  };
+  return { ...p, frenchStyle: move(p.frenchStyle, p.chineseStyle), chineseStyle: move(p.chineseStyle, p.frenchStyle) };
+}

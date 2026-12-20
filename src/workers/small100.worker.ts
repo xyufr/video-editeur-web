@@ -3,8 +3,8 @@
 // from local storage only (OPFS or IndexedDB): it never downloads model data. Each reconstructed file is
 // verified (size + SHA-256) as the supplied loader does. One model instance serves every request; requests
 // run one at a time. The verified single-thread WASM configuration is kept (numThreads = 1, no proxy).
-import { sha256Hex, SMALL100_VERSION, type Small100Manifest } from '../ai/small100/meta';
-import { chunkStore } from '../ai/small100/store';
+import { chunkStore } from '../ai/models/store';
+import { sha256Hex, SMALL100_ID, SMALL100_VERSION, type Small100Manifest } from '../ai/small100/meta';
 
 export type Small100Request =
   | { type: 'init'; id: string; base: string }
@@ -29,10 +29,10 @@ const post = (m: Small100Response) => (self as unknown as Worker).postMessage(m)
 
 async function load(base: string, id: string): Promise<Translator> {
   const started = performance.now();
-  const store = await chunkStore(SMALL100_VERSION);
+  const store = await chunkStore(SMALL100_ID, SMALL100_VERSION);
   const record = await store.readRecord();
   if (!record?.installed) throw new NotInstalledError('SMaLL-100 is not installed');
-  const manifest: Small100Manifest = record.manifest;
+  const manifest = record.manifest as Small100Manifest;
   const ort = (await import(/* @vite-ignore */ new URL('runtime/ort.wasm.min.mjs', base).href)) as Ort;
   const { create } = (await import(/* @vite-ignore */ new URL('translator.mjs', base).href)) as { create(ort: Ort, load: (name: string) => Promise<Uint8Array>): Promise<Translator> };
   ort.env.wasm.numThreads = 1;

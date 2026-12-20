@@ -3,6 +3,9 @@
 // Transformers.js pipeline: the supplied translator.mjs does BPE, embedding lookup, encoder/decoder/projection
 // graphs and greedy decoding. All files are static assets of this site, served from a versioned directory.
 
+import { SMALL100 } from '../models/registry';
+import { parseManifestFor, type ModelManifest } from '../models/types';
+
 export const SMALL100_ID = 'small100-fr-zh-en';
 export const SMALL100_VERSION = 'v1';
 export const SMALL100_TITLE = 'SMaLL-100 FR / ZH / EN';
@@ -21,33 +24,15 @@ export const SMALL100_LICENSE_URL = 'https://huggingface.co/alirezamsh/small100'
 
 export const small100Base = (origin = globalThis.location?.origin ?? 'http://localhost') => new URL(SMALL100_PATH, origin).href;
 
-export interface ManifestPart { path: string; bytes: number; sha256: string }
-export interface ManifestFile { bytes: number; sha256: string; parts: ManifestPart[] }
-export interface Small100Manifest {
-  version: string;
-  id: string;
+export type { ManifestFile, ManifestPart } from '../models/types';
+export { allParts, sha256Hex } from '../models/types';
+export interface Small100Manifest extends ModelManifest {
   languages: string[];
-  totalBytes: number;
-  files: Record<string, ManifestFile>;
 }
-
-export const allParts = (m: Small100Manifest): ManifestPart[] => Object.values(m.files).flatMap((f) => f.parts);
 
 export function isSmall100Lang(l: string): l is Small100Lang {
   return (SMALL100_LANGS as readonly string[]).includes(l);
 }
 
-export async function sha256Hex(data: BufferSource): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
 /** Parses and checks a manifest's bytes against the pinned SHA-256 and the expected shape. */
-export async function parseManifest(bytes: Uint8Array): Promise<Small100Manifest> {
-  const sum = await sha256Hex(bytes as Uint8Array<ArrayBuffer>);
-  if (sum !== SMALL100_MANIFEST_SHA256) throw new Error(`manifest.json SHA-256 mismatch (${sum.slice(0, 12)}…)`);
-  const m = JSON.parse(new TextDecoder().decode(bytes)) as Small100Manifest;
-  if (m.id !== SMALL100_ID || m.version !== SMALL100_VERSION || !m.files || !Number.isFinite(m.totalBytes)) throw new Error('Unexpected manifest.json');
-  for (const p of allParts(m)) if (!/^[a-z0-9._-]+$/i.test(p.path)) throw new Error(`Unexpected file name ${p.path}`);
-  return m;
-}
+export const parseManifest = (bytes: Uint8Array) => parseManifestFor<Small100Manifest>(SMALL100, bytes);

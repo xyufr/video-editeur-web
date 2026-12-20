@@ -35,7 +35,7 @@ test('privacy: no request leaves the origin and no request carries user content'
   for (const b of bodies) expect(b.includes(srt)).toBe(false);
   // Only static app files were requested from the origin.
   const paths = net.all.map((r) => new URL(r.url())).filter((u) => u.protocol.startsWith('http')).map((u) => u.pathname);
-  for (const p of paths) expect(p).toMatch(/^\/($|index\.html|assets\/|fonts\/|icons\/|manifest\.webmanifest|sw\.js|ai-runtime\/|models\/small100-fr-zh-en\/v1\/manifest\.json|src\/|@|node_modules\/|version\.json)/);
+  for (const p of paths) expect(p).toMatch(/^\/($|index\.html|assets\/|fonts\/|icons\/|manifest\.webmanifest|sw\.js|ai-runtime\/|models\/(small100-fr-zh-en\/v1|whisper-small\/webgpu-fp16\/v1)\/manifest\.json|src\/|@|node_modules\/|version\.json)/);
 });
 
 test('offline: app shell, editing and export work without network after the first visit', async ({ page, context }, info) => {

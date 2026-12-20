@@ -40,10 +40,28 @@ Rollback target before this work: Worker `video-editeur`, version `7b38dbed-a2f7
 | Step | State |
 |---|---|
 | ZIP + manifest SHA-256 verified; package Node test 8/8 | done |
-| `scripts/install-small100.mjs` (from ZIP), `scripts/verify-small100-model.mjs`, `_headers` rules | done |
+| `scripts/install-small100.mjs` (from ZIP), `scripts/verify-small100-model.mjs`, `_headers` rules (since replaced by `install-models.mjs` / `verify-models.mjs`) | done |
 | `src/ai/small100/*` (meta, store OPFS/IDB, download manager, provider, segment, translate), worker | done |
 | UI: model card, engine selector, Translate resume/protection, Bilingual tab + menu, Inspector retranslate | done |
 | Unit tests (121 in total, SMaLL-100 suites included) + real-model Node regression | pass |
 | Production build + browser E2E (download, translate, offline, privacy, recovery) | pass (local 30/30) |
 | Deploy + live verification | done: `34a7ee75-93e3-46cb-ae75-15c64b671f3a`, live E2E 8/8, verify:small100 passed |
 | Docs SMALL100_* | done (INTEGRATION, DEPLOYMENT, VALIDATION) |
+
+## Fully self-hosted local AI: Whisper small WebGPU + SMaLL-100 (2026-12-20)
+
+Rollback target before this work: version `5d19810c-564c-47dc-b6cb-ea4442184266` (build `328cb9d0ac1f`).
+
+| Step | State |
+|---|---|
+| Whisper package: ZIP SHA-256 measured, package `verify.py` (24 chunks, 489 590 483 B) | done |
+| `scripts/models.config.mjs`, `install-models.mjs`, `verify-models.mjs` (dist + live), catalog, `_headers` | done |
+| Generic model manager/store (`src/ai/models/`), SMaLL-100 moved onto it | done |
+| Whisper worker + provider (encoder WebGPU FP16 + decoder WASM; CPU-only mode); see WHISPER_WEBGPU.md for why | done |
+| Hugging Face removed from runtime and CSP; legacy models import-only | done |
+| AI → Models: recommended bundle, Whisper card with GPU test, diagnostics, offline panel | done |
+| Bilingual workflow: mode/scope options, Whisper release before SMaLL-100, elapsed/ETA, retry missing | done |
+| Bilingual layout: collision avoidance (shared preview/export), swap FR/ZH positions | done |
+| Unit tests (models.test.ts + existing) | 132 pass |
+| E2E: whisper.spec (7), ai.spec (2), bilingual.spec (1), small100.spec, existing suites | see PRODUCTION_VALIDATION.md |
+| Docs: LOCAL_AI_ARCHITECTURE, MODEL_INSTALLATION, MODEL_STORAGE, WHISPER_WEBGPU, SMALL100_TRANSLATION, OFFLINE_MODE, CLOUDFLARE_DEPLOYMENT, PRODUCTION_VALIDATION | done |

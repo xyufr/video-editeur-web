@@ -8,7 +8,7 @@ import { Small100Manager, type StorageDeps } from '../../src/ai/small100/downloa
 import { allParts, parseManifest, SMALL100_MANIFEST_SHA256, SMALL100_VERSION, type Small100Manifest } from '../../src/ai/small100/meta';
 import { ProviderError, Small100Provider, type TranslationProvider } from '../../src/ai/small100/provider';
 import { halve, hasRepetition, joinPieces, normalizeChinesePunctuation, reviewFlags, SAFE_CHARS, splitForModel, unitsFor } from '../../src/ai/small100/segment';
-import type { ChunkStore, InstallRecord } from '../../src/ai/small100/store';
+import type { ChunkStore, InstallRecord } from '../../src/ai/models/store';
 import { translateCuesSmall100, translateText } from '../../src/ai/small100/translate';
 import { newProject } from '../../src/core/project';
 import type { Cue, Project } from '../../src/core/types';

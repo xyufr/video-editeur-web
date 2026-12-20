@@ -1,11 +1,11 @@
-// Scenario C (opt-in: E2E_AI=1): a French video → Whisper (from Hugging Face, after consent) → French cues →
-// SMaLL-100 (from this site) → linked Chinese cues → edit Chinese text → restyle French → save → reopen →
+// Scenario C: a French video → the recommended bundle (Whisper small WebGPU FP16 + SMaLL-100, both from this
+// site, one click) → French cues on the GPU → linked Chinese cues by direct FR→ZH translation → edit Chinese text → restyle French → save → reopen →
 // export MP4 with both languages burned in → SRT export of the Chinese track. Isolated browser context.
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { exportVideo, ffmpegDecodes, ffprobe, importFiles, openApp, state } from './helpers';
 
-test.skip(!process.env.E2E_AI, 'set E2E_AI=1 to run (downloads Whisper from Hugging Face and SMaLL-100 from this site)');
+test.skip(!!process.env.E2E_NO_MODELS, 'E2E_NO_MODELS is set (skips the 739 MB recommended bundle)');
 test.setTimeout(20 * 60_000);
 
 test('one-click bilingual subtitles: Whisper + SMaLL-100, editable, exported', async ({ page }, info) => {
@@ -18,13 +18,10 @@ test('one-click bilingual subtitles: Whisper + SMaLL-100, editable, exported', a
   await page.getByTestId('menu-ai').click();
   await page.getByTestId('menu-ai-open').click();
   await page.getByTestId('ai-tab-models').click();
-  const whisper = process.env.E2E_WHISPER ?? 'model-whisper-tiny-wasm';
-  await page.getByTestId(whisper).getByTestId('model-download').click();
-  await page.getByTestId('model-consent-accept').click();
-  await expect(page.getByTestId(whisper).getByTestId('model-ready')).toBeVisible({ timeout: 15 * 60_000 });
-  await page.getByTestId('small100-download').click();
-  await page.getByTestId('small100-consent-accept').click();
-  await expect(page.getByTestId('model-small100')).toHaveAttribute('data-status', 'installed', { timeout: 5 * 60_000 });
+  const gpu = await page.evaluate(async () => !!(await (navigator as Navigator & { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu?.requestAdapter())?.features.has('shader-f16'));
+  await page.getByTestId('bundle-download').click();
+  await page.getByTestId('bundle-consent-accept').click();
+  await expect(page.getByTestId('bundle-ready')).toBeVisible({ timeout: 15 * 60_000 });
   await page.keyboard.press('Escape');
 
   // The AI menu's one-click action.
@@ -33,6 +30,7 @@ test('one-click bilingual subtitles: Whisper + SMaLL-100, editable, exported', a
   await expect(page.getByTestId('bilingual-panel')).toBeVisible();
   await expect(page.getByTestId('bi-from')).toHaveValue('fr');
   await expect(page.getByTestId('bi-to')).toHaveValue('zh');
+  await expect(page.getByTestId('bi-asr')).toHaveValue(gpu ? 'whisper-small-webgpu-fp16|webgpu' : 'whisper-small-webgpu-fp16|wasm');
   const t0 = Date.now();
   await page.getByTestId('bi-start').click();
   // The dialog closes once both tracks exist.
@@ -50,14 +48,12 @@ test('one-click bilingual subtitles: Whisper + SMaLL-100, editable, exported', a
     expect([c.start, c.end]).toEqual([src.start, src.end]);
   }
   expect(zh.map((c) => c.text).join('')).toMatch(/巴黎/);
-  // Only Hugging Face (Whisper files) and this origin were contacted, with GETs only.
+  // Only this origin was contacted, with GETs only (no Hugging Face, no CDN, no user content sent).
   for (const r of requests) {
     const [method, url] = r.split(' ');
-    const host = new URL(url).hostname;
     if (url.startsWith('blob:') || url.startsWith('data:')) continue;
     expect(method).toBe('GET');
-    expect(host === new URL(process.env.E2E_BASE_URL ?? 'http://localhost').hostname || /^(localhost|127\.0\.0\.1)$|(^|\.)huggingface\.co$|(^|\.)hf\.co$/.test(host)).toBe(true);
-    if (host === 'huggingface.co') expect(url).toMatch(/onnx-community\/whisper/);
+    expect(new URL(url).origin).toBe(new URL(process.env.E2E_BASE_URL ?? 'http://localhost:4173').origin);
   }
   await page.keyboard.press('Escape');
 

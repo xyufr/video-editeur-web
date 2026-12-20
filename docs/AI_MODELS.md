@@ -9,9 +9,12 @@ opens *AI → Models*, clicks *Download…*, and confirms a dialog showing:
 * the languages and the backend;
 * the licence and the download source.
 
-Files are fetched from `https://huggingface.co/{repo}/resolve/{pinned revision}/…` (with redirects to `*.hf.co`)
-and stored in Cache Storage `vew-models-v1`, separate from the app shell cache. They can be deleted one by one,
-and the storage used is shown. Models can also be imported from a local folder (*Import*) with no network at all.
+> **Update:** the recommended models are now Whisper small (WebGPU FP16) and SMaLL-100, both served from this site
+> (see [LOCAL_AI_ARCHITECTURE.md](LOCAL_AI_ARCHITECTURE.md)). The models below are **local-import only**: copies
+> already installed keep working, but nothing is downloaded from Hugging Face any more (the CSP forbids it).
+
+Imported files are stored in Cache Storage `vew-models-v1`, separate from the app shell cache. They can be deleted
+one by one, and the storage used is shown.
 
 Inside the worker, every model request is answered from that cache. A missing file gets a local 404, never a
 network fetch.
@@ -78,7 +81,7 @@ translates, and checks:
 * the transcript contains the spoken words;
 * the language is detected as French;
 * translations keep the source timing and IDs;
-* every cross-origin request was a GET to huggingface.co / hf.co with no body.
+* (historical) every cross-origin request was a GET to huggingface.co / hf.co with no body. The current `ai.spec.ts` checks that no request leaves this origin.
 
 Observed in Chrome on this Mac (whisper-tiny, WASM): "Bonjour à tous. Aujourd'hui, nous allons parler de la vie
 de Paris. C'est une très belle ville." (the audio says "ville" where tiny heard "vie"). That took about 1.6 s for

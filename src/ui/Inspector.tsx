@@ -1,13 +1,13 @@
 // Context-sensitive properties: subtitle text/timing/style, clip transform/colour/speed/audio/transition/erase,
 // music, and project settings when nothing is selected.
-import { RotateCcw, Plus, Trash2 } from 'lucide-react';
+import { ArrowUpDown, RotateCcw, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { clipDuration, presetPoints, SPEED_RAMP_PRESETS, SPEED_RAMP_TITLE_KEYS, withRamp, withSpeed } from '../core/clipSpeed';
 import { replacingClips, updatingMainClip } from '../core/editing';
 import { replacingLayer } from '../core/layers';
 import { BUILT_IN_LOOKS, LOOK_TITLE_KEYS } from '../core/lut';
 import { replacingMusic } from '../core/music';
-import { applyStyleForCue, clips, layers, music, styleFor, speed as projectSpeed } from '../core/project';
+import { applyStyleForCue, swapBilingualOrder, clips, layers, music, styleFor, speed as projectSpeed } from '../core/project';
 import { settingCanvas } from '../core/splitScreen';
 import { EFFECT_TITLE_KEYS, SUBTITLE_EFFECTS, effectDefaultColor, standardStyle } from '../core/style';
 import type { CanvasAspect, ClipEffects, Cue, Project, SubtitleStyle, TransitionKind, VideoClip, BackgroundMusic, EraseFill } from '../core/types';
@@ -80,6 +80,12 @@ function CueInspector({ cue, project }: { cue: Cue; project: Project }) {
       </Section>
       <StyleEditor style={style} onChange={setStyle} onReset={() => apply((p) => applyStyleForCue(p, cue.trackID ? { ...standardStyle('en'), y: 0.8 } : standardStyle(cue.language), cue))}
         note={cue.trackID ? t('Applies to every clip of this text track.') : t('Applies to every {0} subtitle.', lang)} />
+      {!cue.trackID && (cue.language === 'fr' || cue.language === 'zh') && (
+        <div className="px-3 pb-2">
+          <button className="btn w-full" data-testid="swap-bilingual" title={t('French and Chinese subtitles exchange their positions; fonts and colours stay')}
+            onClick={() => apply((p) => swapBilingualOrder(p))}><ArrowUpDown size={13} />{t('Swap French / Chinese positions')}</button>
+        </div>
+      )}
     </>
   );
 }

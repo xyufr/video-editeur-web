@@ -9,11 +9,11 @@ telemetry and no third-party script.
 | Request | When | Contains |
 |---|---|---|
 | App files (HTML, JS, CSS, fonts, icons, ONNX runtime) from the app's own origin | first visit, updates | nothing about the user |
-| Model files from `huggingface.co` / `*.hf.co` (Whisper, OPUS-MT) | only after the user confirms a download in *AI → Models* | a GET of a public, pinned file URL; no audio, text or project data |
-| SMaLL-100 model chunks from the app's own origin (`/models/small100-fr-zh-en/v1/`) | only after the user confirms its download in *AI → Models* | a GET of a static file; no audio, text or project data. Translation itself makes **no** request |
+| Whisper small and SMaLL-100 model chunks from the app's own origin (`/models/…`) | only after the user confirms a download in *AI → Models* | a GET of a static file; no audio, text or project data. Transcription and translation themselves make **no** request |
 
-Nothing else is allowed. The Content-Security-Policy `connect-src` permits only the app's origin and Hugging
-Face, so the page itself cannot send data anywhere else.
+Nothing else is allowed. The Content-Security-Policy `connect-src` is `'self' blob: data:`, so the page cannot
+contact any other host (Hugging Face included). Legacy models (Whisper tiny/base/small, OPUS-MT) can only be
+imported from a local folder.
 
 ## Where data is stored (in this browser only)
 
@@ -22,7 +22,7 @@ Face, so the page itself cannot send data anywhere else.
 | Projects (autosave, saved versions) | IndexedDB |
 | Media | **not copied**: metadata, plus a file handle where File System Access exists |
 | Preferences | localStorage |
-| AI models | Cache Storage `vew-models-v1` (Whisper, OPUS-MT); OPFS `vew-models/small100-fr-zh-en/v1/` or IndexedDB `vew-small100` (SMaLL-100) |
+| AI models | OPFS `vew-models/<id>/<version>/` or IndexedDB `vew-model-chunks` (Whisper small, SMaLL-100); Cache Storage `vew-models-v1` (imported legacy models) |
 | App shell | Cache Storage `vew-shell-*`, `vew-runtime-v1` (no media is ever cached) |
 | Exports | the file you choose; temporary OPFS file while exporting |
 
