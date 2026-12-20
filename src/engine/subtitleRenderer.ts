@@ -51,6 +51,11 @@ export function fontRequests(project: Project): { font: ResolvedFont; text: stri
 }
 
 const layoutCache = new Map<string, Layout>();
+const LAYOUT_CACHE_LIMIT = 256;
+
+function styleKey(s: SubtitleStyle): string {
+  return `${s.font}|${s.size}|${s.bold ? 1 : 0}|${s.italic ? 1 : 0}|${s.x}|${s.y}|${s.width ?? ''}|${s.alignment ?? ''}|${s.lineSpacing ?? 0}|${s.letterSpacing ?? 0}|${s.safeMargin ?? 0}`;
+}
 
 function applyFont(ctx: Ctx2D, l: Pick<Layout, 'font' | 'fontSize' | 'letterSpacing'>) {
   ctx.font = cssFont(l.font, l.fontSize);
@@ -60,9 +65,14 @@ function applyFont(ctx: Ctx2D, l: Pick<Layout, 'font' | 'fontSize' | 'letterSpac
 }
 
 export function layoutCue(ctx: Ctx2D, text: string, s: SubtitleStyle, W: number, H: number): Layout {
-  const key = `${W}x${H}|${text}|${JSON.stringify(s)}`;
+  const key = `${W}x${H}|${text}|${styleKey(s)}`;
   const hit = layoutCache.get(key);
-  if (hit) return hit;
+  if (hit) {
+    // LRU touch
+    layoutCache.delete(key);
+    layoutCache.set(key, hit);
+    return hit;
+  }
   const scale = H / 1080;
   const font = resolveFont(s.font, isBold(s), isItalic(s));
   const fontSize = s.size * scale;
@@ -89,7 +99,10 @@ export function layoutCue(ctx: Ctx2D, text: string, s: SubtitleStyle, W: number,
   const lineX = laid.lines.map((line) =>
     align === 'left' ? textRect.x : align === 'right' ? textRect.x + textRect.width - line.width : textRect.x + (textRect.width - line.width) / 2);
   const result: Layout = { font, fontSize, letterSpacing, text: laid, rect, textRect, pad, lineX };
-  if (layoutCache.size >= 256) layoutCache.clear();
+  if (layoutCache.size >= LAYOUT_CACHE_LIMIT) {
+    const oldest = layoutCache.keys().next().value;
+    if (oldest !== undefined) layoutCache.delete(oldest);
+  }
   layoutCache.set(key, result);
   return result;
 }

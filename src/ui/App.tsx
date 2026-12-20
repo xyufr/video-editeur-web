@@ -3,16 +3,12 @@
 import { ConfirmDialogHost } from './ConfirmDialog';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { setLanguage, t } from '../i18n';
 import { autosave, importFiles, loadStoredProject } from '../state/actions';
 import { db } from '../state/db';
 import { isDirty, useEditor } from '../state/store';
-import { AiDialog } from './dialogs/AiDialog';
-import { ExportDialog } from './dialogs/ExportDialog';
-import { ProjectsDialog } from './dialogs/ProjectsDialog';
-import { SettingsDialog } from './dialogs/SettingsDialog';
-import { SubtitleTools } from './dialogs/SubtitleTools';
+import { useDialogTriggers } from './dialogs/dialogTriggers';
 import { Inspector } from './Inspector';
 import { MediaPanel } from './MediaPanel';
 import { Preview } from './Preview';
@@ -21,6 +17,15 @@ import { handleShortcut } from './shortcuts';
 import { Timeline } from './timeline/Timeline';
 import { Toolbar } from './Toolbar';
 import { UpdatePrompt } from './UpdatePrompt';
+import { PerformanceStatusButton } from './perf/PerformanceStatusButton';
+import { perfStore } from '../perf/store';
+
+const ExportDialog = lazy(() => import('./dialogs/ExportDialog').then((m) => ({ default: m.ExportDialog })));
+const AiDialog = lazy(() => import('./dialogs/AiDialog').then((m) => ({ default: m.AiDialog })));
+const SettingsDialog = lazy(() => import('./dialogs/SettingsDialog').then((m) => ({ default: m.SettingsDialog })));
+const ProjectsDialog = lazy(() => import('./dialogs/ProjectsDialog').then((m) => ({ default: m.ProjectsDialog })));
+const SubtitleTools = lazy(() => import('./dialogs/SubtitleTools').then((m) => ({ default: m.SubtitleTools })));
+const PerformanceOverlay = lazy(() => import('./perf/PerformanceOverlay').then((m) => ({ default: m.PerformanceOverlay })));
 
 function Splitter({ axis, onDrag }: { axis: 'x' | 'y'; onDrag: (delta: number) => void }) {
   const last = useRef(0);
@@ -83,6 +88,7 @@ function StatusBar() {
       <span className="flex-1" />
       <span title={t('All processing happens on this device')}>🔒 {t('Local only — nothing is uploaded')}</span>
       <span className={online ? '' : 'text-warn'}>{online ? t('Online') : t('Offline')}</span>
+      <PerformanceStatusButton />
     </footer>
   );
 }
@@ -90,6 +96,10 @@ function StatusBar() {
 export function App() {
   const prefs = useEditor((s) => s.prefs);
   const setPrefs = useEditor((s) => s.setPrefs);
+  const dialog = useEditor((s) => s.dialog);
+  const subtitleTool = useDialogTriggers((s) => s.subtitleTool);
+  const [perfVisible, setPerfVisible] = useState(() => perfStore.getSettings().visible);
+  useEffect(() => perfStore.subscribeSettings((s) => setPerfVisible(s.visible)), []);
   const [, setLangTick] = useState(0);
   const [booted, setBooted] = useState(false);
 
@@ -166,12 +176,15 @@ export function App() {
         <StatusBar />
         <Toasts />
         <ConfirmDialogHost />
-        <ExportDialog />
-        <AiDialog />
-        <SettingsDialog />
-        <ProjectsDialog />
-        <SubtitleTools />
+        <Suspense fallback={null}>
+          {dialog === 'export' && <ExportDialog />}
+          {dialog === 'ai' && <AiDialog />}
+          {dialog === 'settings' && <SettingsDialog />}
+          {dialog === 'projects' && <ProjectsDialog />}
+          {subtitleTool !== null && <SubtitleTools />}
+        </Suspense>
         <UpdatePrompt />
+        {perfVisible && <Suspense fallback={null}><PerformanceOverlay /></Suspense>}
       </div>
     </Tooltip.Provider>
   );

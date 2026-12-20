@@ -50,6 +50,11 @@ export function MediaPanel() {
   }, [media, query, sort]);
   const needsPermission = media.some((m) => m.status === 'permission');
   const offline = media.filter((m) => m.status === 'offline').length;
+  const usageMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const m of media) map.set(m.id, usageCount(project, m));
+    return map;
+  }, [project, media]);
 
   return (
     <div className={`flex h-full min-h-0 flex-col ${dragOver ? 'ring-2 ring-inset ring-accent' : ''}`} data-testid="media-panel"
@@ -80,7 +85,7 @@ export function MediaPanel() {
           </div>
         )}
         <div className="grid grid-cols-2 gap-2">
-          {list.map((m) => <MediaCard key={m.id} item={m} uses={usageCount(project, m)} />)}
+          {list.map((m) => <MediaCard key={m.id} item={m} uses={usageMap.get(m.id) ?? 0} />)}
         </div>
       </div>
     </div>
@@ -102,17 +107,28 @@ async function importDropped(dt: DataTransfer) {
 }
 
 function MediaCard({ item, uses }: { item: MediaItem; uses: number }) {
-  const [, setTick] = useState(0);
   const [thumb, setThumb] = useState<ImageBitmap | undefined>();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     if (!item.file || item.status !== 'ready' || !(item.kind === 'video' || item.kind === 'image')) return;
-    if (item.kind === 'image') { void createImageBitmap(item.file, { resizeHeight: 90, resizeQuality: 'medium' }).then(setThumb).catch(() => undefined); return; }
+    let alive = true;
+    let ownedBitmap: ImageBitmap | undefined;
+    if (item.kind === 'image') {
+      void createImageBitmap(item.file, { resizeHeight: 90, resizeQuality: 'medium' }).then((bmp) => {
+        if (!alive) { bmp.close(); return; }
+        ownedBitmap = bmp;
+        setThumb(bmp);
+      }).catch(() => undefined);
+      return () => { alive = false; ownedBitmap?.close(); };
+    }
     const time = Math.min(1, (item.info?.duration ?? 0) / 2000);
-    const read = () => { const b = thumbnails(item.file!, [time], 90, () => setTick((n) => n + 1)).get(time); if (b) setThumb(b); };
-    read();
-    const id = setInterval(read, 300);
-    return () => clearInterval(id);
+    const check = () => {
+      if (!alive || !item.file) return;
+      const b = thumbnails(item.file, [time], 90, check).get(time);
+      if (b) setThumb(b);
+    };
+    check();
+    return () => { alive = false; };
   }, [item.file, item.status, item.kind, item.info?.duration]);
   useEffect(() => {
     const c = canvasRef.current;

@@ -13,6 +13,7 @@ import { useEditor } from '../state/store';
 import { pickAndImport } from './MediaPanel';
 import { frameMs, seek, step, togglePlay } from './playerBridge';
 import { saveProject } from './Toolbar';
+import { perfStore } from '../perf/store';
 
 let clipboard: { kind: 'cue'; cues: Cue[] } | { kind: 'clip'; clips: VideoClip[]; layers: VideoLayer[] } | null = null;
 
@@ -85,8 +86,19 @@ export function paste() {
 
 export function handleShortcut(e: KeyboardEvent) {
   if (isTyping(e.target)) return;
-  if (document.querySelector('[role="dialog"]')) return;
   const mod = e.metaKey || e.ctrlKey;
+  const kLower = e.key.toLowerCase();
+  const perfShortcut = perfStore.getSettings().shortcut;
+  // Performance Monitor toggle works even while dialogs are open, but never while typing in text fields.
+  if (
+    (perfShortcut === 'Mod+Shift+P' && mod && e.shiftKey && !e.altKey && kLower === 'p') ||
+    (perfShortcut === 'Alt+Shift+P' && e.altKey && e.shiftKey && !mod && kLower === 'p')
+  ) {
+    e.preventDefault();
+    perfStore.toggleOverlay();
+    return;
+  }
+  if (document.querySelector('[role="dialog"]')) return;
   const s = useEditor.getState();
   const key = e.key;
   const run = (fn: () => void) => { e.preventDefault(); fn(); };

@@ -8,8 +8,7 @@ import { isDirty, useEditor } from '../state/store';
 import { useShallow } from 'zustand/react/shallow';
 import { pickAndImport } from './MediaPanel';
 import { IconButton, downloadBlob } from './primitives';
-import { openSubtitleTools } from './dialogs/SubtitleTools';
-import { openAiDialog } from './dialogs/AiDialog';
+import { openAiDialog, openSubtitleTools } from './dialogs/dialogTriggers';
 import { addingText } from '../core/project';
 
 function MenuButton({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
@@ -57,7 +56,7 @@ function pickSubtitleFile(language: 'fr' | 'zh' | 'en') {
 }
 
 export function Toolbar() {
-  const view = useEditor(useShallow((x) => ({ project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs, projectName: x.projectName, savedJson: x.savedJson })));
+  const view = useEditor(useShallow((x) => ({ project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs, projectName: x.projectName, savedProject: x.savedProject })));
   const s = { ...useEditor.getState(), ...view, get playhead() { return useEditor.getState().playhead; } };
   const dirty = isDirty(s);
   const exportSubs = (format: 'srt' | 'vtt', lang: 'fr' | 'zh' | 'en', second?: 'fr' | 'zh' | 'en') => {

@@ -1,20 +1,19 @@
 // Subtitle batch tools: shift timing, search and replace, duplicate a language into a restylable text track.
-import { create } from 'zustand';
 import { useState } from 'react';
 import type { Language } from '../../core/types';
 import { t } from '../../i18n';
 import { duplicateLanguageToTrack, offsetCues, searchReplace } from '../../state/actions';
 import { useEditor } from '../../state/store';
 import { Modal, NumberField, Row, Select, Toggle } from '../primitives';
+import { openSubtitleTools, useDialogTriggers } from './dialogTriggers';
 
-type Tool = 'offset' | 'replace' | 'duplicate';
-const useTools = create<{ tool: Tool | null; set: (t: Tool | null) => void }>((set) => ({ tool: null, set: (tool) => set({ tool }) }));
-export const openSubtitleTools = (tool: Tool) => useTools.getState().set(tool);
+export { openSubtitleTools };
 
 const LANG_OPTIONS = () => [{ value: 'fr', label: t('French') }, { value: 'zh', label: t('Chinese') }, { value: 'en', label: t('English') }];
 
 export function SubtitleTools() {
-  const { tool, set } = useTools();
+  const tool = useDialogTriggers((s) => s.subtitleTool);
+  const set = useDialogTriggers((s) => s.setSubtitleTool);
   const selection = useEditor((s) => s.selection);
   const [lang, setLang] = useState<Language>('fr');
   const [scope, setScope] = useState<'language' | 'selection'>('language');

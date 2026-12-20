@@ -1,5 +1,9 @@
-// Main-thread client of the analysis worker with small per-file caches.
+// Main-thread client of the analysis worker with bounded LRU caches, multi-level waveform mipmaps,
+// MemoryBudgetManager integration, and strict ImageBitmap cleanup.
 import type { BeatAnalysis } from '../core/beat';
+import { memoryBudget } from '../engine/memoryBudget';
+import { taskScheduler } from '../engine/scheduler';
+import { perfMonitor } from '../perf/monitor';
 import type { AnalysisRequest } from '../workers/analysis.worker';
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; partial?: (v: unknown) => void };
@@ -11,6 +15,7 @@ const pending = new Map<number, Pending>();
 function getWorker(): Worker {
   if (!worker) {
     worker = new Worker(new URL('../workers/analysis.worker.ts', import.meta.url), { type: 'module', name: 'analysis' });
+    perfMonitor.trackWorker('analysis', 1);
     worker.onmessage = (e: MessageEvent<{ id: number; result?: unknown; partial?: unknown; error?: string }>) => {
       const p = pending.get(e.data.id);
       if (!p) return;
@@ -33,12 +38,51 @@ function call<T>(msg: WithoutId<AnalysisRequest>, partial?: (v: unknown) => void
 }
 
 export const PEAKS = 100;
+export const PEAKS_MED = 20; // 5x decimated mipmap for medium zoom
+export const PEAKS_LOW = 4;  // 25x decimated mipmap for zoomed-out timelines
 
-export interface Waveform { peaks: Float32Array; duration: number; complete: boolean }
+export interface Waveform {
+  peaks: Float32Array;
+  peaks20: Float32Array;
+  peaks4: Float32Array;
+  duration: number;
+  complete: boolean;
+}
 
+function decimateMax(src: Float32Array, factor: number): Float32Array {
+  const len = Math.ceil(src.length / factor);
+  const out = new Float32Array(len);
+  for (let i = 0; i < len; i++) {
+    let mx = 0;
+    const end = Math.min(src.length, (i + 1) * factor);
+    for (let j = i * factor; j < end; j++) if (src[j] > mx) mx = src[j];
+    out[i] = mx;
+  }
+  return out;
+}
+
+function buildWaveform(raw: { peaks: Float32Array; duration: number }, complete: boolean): Waveform {
+  return {
+    peaks: raw.peaks,
+    peaks20: decimateMax(raw.peaks, 5),
+    peaks4: decimateMax(raw.peaks, 25),
+    duration: raw.duration,
+    complete,
+  };
+}
+
+const MAX_WAVEFORMS = 32;
 const waveforms = new Map<Blob, Promise<Waveform>>();
 const waveformListeners = new Map<Blob, Set<(w: Waveform) => void>>();
 export const latestWaveform = new Map<Blob, Waveform>();
+
+function reportWaveformBytes() {
+  let total = 0;
+  for (const w of latestWaveform.values()) {
+    total += w.peaks.byteLength + w.peaks20.byteLength + w.peaks4.byteLength;
+  }
+  memoryBudget.setBucket('waveform', total);
+}
 
 export function waveformFor(file: Blob, onUpdate?: (w: Waveform) => void): Promise<Waveform> {
   if (onUpdate) {
@@ -48,32 +92,132 @@ export function waveformFor(file: Blob, onUpdate?: (w: Waveform) => void): Promi
   }
   let p = waveforms.get(file);
   if (!p) {
-    const notify = (w: Waveform) => { latestWaveform.set(file, w); waveformListeners.get(file)?.forEach((f) => f(w)); };
-    p = call<{ peaks: Float32Array; duration: number }>({ type: 'waveform', file }, (v) => notify({ ...(v as { peaks: Float32Array; duration: number }), complete: false }))
-      .then((r) => { const w = { ...r, complete: true }; notify(w); return w; });
+    if (waveforms.size >= MAX_WAVEFORMS) {
+      const oldest = waveforms.keys().next().value;
+      if (oldest) forgetWaveform(oldest);
+    }
+    const notify = (w: Waveform) => {
+      latestWaveform.set(file, w);
+      reportWaveformBytes();
+      waveformListeners.get(file)?.forEach((f) => f(w));
+    };
+    p = call<{ peaks: Float32Array; duration: number }>({ type: 'waveform', file }, (v) => notify(buildWaveform(v as { peaks: Float32Array; duration: number }, false)))
+      .then((r) => { const w = buildWaveform(r, true); notify(w); return w; });
     waveforms.set(file, p);
   }
   return p;
 }
 
+export function unsubscribeWaveform(file: Blob, fn: (w: Waveform) => void): void {
+  const set = waveformListeners.get(file);
+  if (!set) return;
+  set.delete(fn);
+  if (set.size === 0) waveformListeners.delete(file);
+}
+
+function forgetWaveform(file: Blob) {
+  waveforms.delete(file);
+  latestWaveform.delete(file);
+  waveformListeners.delete(file);
+  reportWaveformBytes();
+}
+
+// ------------------------------------------------------------------ Bounded LRU Thumbnail Cache
+
 export interface Thumb { time: number; bitmap: ImageBitmap }
-const thumbCache = new Map<Blob, Map<number, ImageBitmap>>();
+
+interface ThumbEntry {
+  file: Blob;
+  time: number;
+  bitmap: ImageBitmap;
+  bytes: number;
+}
+
+const MAX_THUMBS = 220;
+const MAX_THUMB_BYTES = 32 * 1024 * 1024; // 32 MiB hard cap
+
+// Global LRU map keyed by `${fileId}:${time}` so eviction works globally across all open videos
+const fileIds = new WeakMap<Blob, number>();
+let nextFileId = 1;
+const idOf = (file: Blob) => {
+  let id = fileIds.get(file);
+  if (!id) { id = nextFileId++; fileIds.set(file, id); }
+  return id;
+};
+
+const thumbLru = new Map<string, ThumbEntry>();
+const thumbByFile = new Map<Blob, Map<number, ImageBitmap>>();
 const thumbPending = new Map<Blob, Set<number>>();
+let thumbTotalBytes = 0;
+
+function evictThumbKey(key: string): number {
+  const entry = thumbLru.get(key);
+  if (!entry) return 0;
+  thumbLru.delete(key);
+  thumbByFile.get(entry.file)?.delete(entry.time);
+  try { entry.bitmap.close(); } catch { /* ignore */ }
+  thumbTotalBytes = Math.max(0, thumbTotalBytes - entry.bytes);
+  perfMonitor.trackResource('imageBitmaps', -1);
+  return entry.bytes;
+}
+
+function enforceThumbLimits(targetFreeBytes = 0): number {
+  let freed = 0;
+  while (
+    thumbLru.size > 0 &&
+    (thumbLru.size > MAX_THUMBS || thumbTotalBytes > MAX_THUMB_BYTES || (targetFreeBytes > 0 && freed < targetFreeBytes))
+  ) {
+    const oldestKey = thumbLru.keys().next().value;
+    if (!oldestKey) break;
+    freed += evictThumbKey(oldestKey);
+    perfMonitor.recordCacheEviction(1);
+  }
+  memoryBudget.setBucket('thumbnail', thumbTotalBytes);
+  return freed;
+}
+
+// Register thumbnails as lowest-priority evictable cache in MemoryBudgetManager
+memoryBudget.registerEvictor('thumbnails', 5, (targetBytes) => enforceThumbLimits(targetBytes));
 
 /** Thumbnails at the given source times (seconds, already quantized by the caller). Missing ones are requested. */
 export function thumbnails(file: Blob, times: number[], height: number, onReady: () => void): Map<number, ImageBitmap> {
-  const cache = thumbCache.get(file) ?? new Map<number, ImageBitmap>();
-  thumbCache.set(file, cache);
-  const inFlight = thumbPending.get(file) ?? new Set<number>();
-  thumbPending.set(file, inFlight);
-  const missing = times.filter((t) => !cache.has(t) && !inFlight.has(t));
-  if (missing.length) {
-    missing.forEach((t) => inFlight.add(t));
-    void call<Thumb[]>({ type: 'thumbs', file, times: missing, height }).then((list) => {
-      for (const { time, bitmap } of list) cache.set(time, bitmap);
-      missing.forEach((t) => inFlight.delete(t));
+  let cache = thumbByFile.get(file);
+  if (!cache) { cache = new Map<number, ImageBitmap>(); thumbByFile.set(file, cache); }
+  let inFlight = thumbPending.get(file);
+  if (!inFlight) { inFlight = new Set<number>(); thumbPending.set(file, inFlight); }
+
+  const fid = idOf(file);
+  const missing: number[] = [];
+  for (const t of times) {
+    if (cache.has(t)) {
+      // LRU touch
+      const k = `${fid}:${t}`;
+      const e = thumbLru.get(k);
+      if (e) { thumbLru.delete(k); thumbLru.set(k, e); }
+    } else if (!inFlight.has(t)) {
+      missing.push(t);
+    }
+  }
+
+  // Defer new thumbnail extraction while rapidly scrubbing or exporting (P4 priority)
+  if (missing.length && !taskScheduler.shouldDeferBackground()) {
+    // Limit batch size per call so worker stays responsive
+    const batch = missing.slice(0, 16);
+    batch.forEach((t) => inFlight!.add(t));
+    void call<Thumb[]>({ type: 'thumbs', file, times: batch, height }).then((list) => {
+      for (const { time, bitmap } of list) {
+        const k = `${fid}:${time}`;
+        if (thumbLru.has(k)) evictThumbKey(k);
+        const bytes = bitmap.width * bitmap.height * 4;
+        thumbLru.set(k, { file, time, bitmap, bytes });
+        cache!.set(time, bitmap);
+        thumbTotalBytes += bytes;
+        perfMonitor.trackResource('imageBitmaps', 1);
+      }
+      enforceThumbLimits();
+      batch.forEach((t) => inFlight!.delete(t));
       onReady();
-    }).catch(() => missing.forEach((t) => inFlight.delete(t)));
+    }).catch(() => batch.forEach((t) => inFlight!.delete(t)));
   }
   return cache;
 }
@@ -83,10 +227,27 @@ export function detectBeats(file: Blob, start: number, end: number): Promise<Bea
 }
 
 export function forgetFile(file: Blob) {
-  waveforms.delete(file);
-  latestWaveform.delete(file);
-  thumbCache.get(file)?.forEach((b) => b.close());
-  thumbCache.delete(file);
+  forgetWaveform(file);
+  const fid = fileIds.get(file);
+  const cache = thumbByFile.get(file);
+  if (cache && fid !== undefined) {
+    for (const time of [...cache.keys()]) evictThumbKey(`${fid}:${time}`);
+  }
+  thumbByFile.delete(file);
+  thumbPending.delete(file);
+  memoryBudget.setBucket('thumbnail', thumbTotalBytes);
+}
+
+/** Release all cached thumbnails and waveforms (e.g., on project switch). */
+export function clearAnalysisCaches() {
+  for (const key of [...thumbLru.keys()]) evictThumbKey(key);
+  thumbByFile.clear();
+  thumbPending.clear();
+  waveforms.clear();
+  latestWaveform.clear();
+  waveformListeners.clear();
+  memoryBudget.setBucket('thumbnail', 0);
+  memoryBudget.setBucket('waveform', 0);
 }
 
 /** Exact sample peak of a source range (seconds), read from the full-resolution peak scan. */

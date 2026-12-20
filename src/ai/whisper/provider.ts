@@ -5,6 +5,9 @@
 // idle worker is unloaded after a few minutes. The stored model is never deleted here.
 import { managerFor } from '../models/manager';
 import { modelBase, WHISPER_SMALL } from '../models/registry';
+import { memoryBudget } from '../../engine/memoryBudget';
+import { taskScheduler } from '../../engine/scheduler';
+import { perfMonitor } from '../../perf/monitor';
 import type { WhisperDevice, WhisperLang, WhisperMode, WhisperRequest, WhisperResponse, WhisperSegment } from '../../workers/whisper.worker';
 
 export type { WhisperDevice, WhisperMode } from '../../workers/whisper.worker';
@@ -33,6 +36,7 @@ export class WhisperProvider {
   onCorrupted?: (parts: string[]) => void;
   /** Model load time of the current session (ms), for diagnostics. */
   loadMs?: number;
+  private audioProcessedSec = 0;
 
   constructor(options: WhisperOptions = {}) {
     this.opts = { loadTimeoutMs: 300_000, timeoutMs: 300_000, idleMs: 3 * 60_000, base: modelBase(WHISPER_SMALL), ...options };
@@ -52,12 +56,14 @@ export class WhisperProvider {
       if (e.data.type === 'error') {
         const err = new AsrError(e.data.error, e.data.code ?? 'failed', e.data.parts);
         if (err.code === 'corrupted') this.onCorrupted?.(err.parts);
+        if (err.code === 'device-lost') perfMonitor.updateAi({ gpuDeviceLost: true, state: 'error', whisperStatus: 'Device Lost' });
         if (err.code === 'device-lost' || err.code === 'corrupted') this.terminate(new AsrError(err.message, err.code));
         p.reject(err);
       } else p.resolve(e.data);
     };
     w.onerror = (e) => { e.preventDefault?.(); this.terminate(new AsrError(e.message || 'The speech recognition worker failed to start', 'crashed')); };
     this.worker = w;
+    perfMonitor.trackWorker('ai', 1);
     return w;
   }
 
@@ -93,21 +99,55 @@ export class WhisperProvider {
 
   /** Loads the model from local storage onto the GPU. */
   async initialize(mode: WhisperMode = 'gpu', onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<number> {
-    const r = await this.call({ type: 'load', base: this.opts.base, mode }, this.opts.loadTimeoutMs, signal, onProgress);
+    perfMonitor.updateAi({
+      state: 'loading',
+      whisperBackend: mode === 'gpu' ? 'WebGPU + WASM' : 'WASM CPU',
+      whisperStatus: 'Loading',
+      whisperLoadProgressPct: 0,
+      modelCacheStatus: 'cached',
+    });
+    const r = await this.call({ type: 'load', base: this.opts.base, mode }, this.opts.loadTimeoutMs, signal, (loaded, total) => {
+      onProgress?.(loaded, total);
+      perfMonitor.updateAi({ whisperLoadProgressPct: total > 0 ? Math.round((loaded / total) * 100) : 0 });
+    });
     if (r.type !== 'ready') throw new AsrError('Unexpected answer', 'failed');
     if (!this.loaded) void managerFor(WHISPER_SMALL).touch();
     this.loaded = true;
     this.mode = mode;
     this.loadMs = r.ms;
+    memoryBudget.setBucket('ai', WHISPER_SMALL.bytesHint);
+    perfMonitor.updateAi({
+      state: 'idle',
+      whisperStatus: 'Ready',
+      whisperLoadProgressPct: 100,
+      whisperLoadMs: r.ms,
+      gpuDeviceLost: false,
+    });
     return r.ms;
   }
 
   /** Transcribes one window of 16 kHz mono audio. The buffer is transferred (pass a copy to keep the original). */
   async transcribe(audio: Float32Array, offset: number, language: WhisperLang | 'auto', mode: WhisperMode = 'gpu', signal?: AbortSignal, onProgress?: (loaded: number, total: number) => void): Promise<{ segments: WhisperSegment[]; language?: WhisperLang; ms: number; device: WhisperDevice }> {
+    const audioDurationSec = audio.length / 16000;
     if (!this.loaded || this.mode !== mode) await this.initialize(mode, onProgress, signal);
-    const r = await this.call({ type: 'transcribe', base: this.opts.base, mode, audio, offset, language }, this.opts.timeoutMs, signal, undefined, [audio.buffer]);
-    if (r.type !== 'result') throw new AsrError('Unexpected answer', 'failed');
-    return { segments: r.segments, language: r.language, ms: r.ms, device: r.device };
+    taskScheduler.setAiRunning(true);
+    perfMonitor.updateAi({ state: 'transcribing', whisperStatus: 'Transcribing' });
+    try {
+      const r = await this.call({ type: 'transcribe', base: this.opts.base, mode, audio, offset, language }, this.opts.timeoutMs, signal, undefined, [audio.buffer]);
+      if (r.type !== 'result') throw new AsrError('Unexpected answer', 'failed');
+      this.audioProcessedSec += audioDurationSec;
+      const rtf = r.ms > 0 ? audioDurationSec / (r.ms / 1000) : null;
+      perfMonitor.updateAi({
+        state: 'idle',
+        whisperStatus: 'Ready',
+        whisperInferenceMs: r.ms,
+        whisperRealtimeFactor: rtf,
+        audioProcessedSec: this.audioProcessedSec,
+      });
+      return { segments: r.segments, language: r.language, ms: r.ms, device: r.device };
+    } finally {
+      taskScheduler.setAiRunning(false);
+    }
   }
 
   /** Frees the GPU session and the worker (the next request reloads from local storage). */
@@ -121,9 +161,15 @@ export class WhisperProvider {
   /** Stops everything at once. */
   terminate(reason = new AsrError('cancelled', 'cancelled')) {
     clearTimeout(this.idleTimer);
-    this.worker?.terminate();
+    if (this.worker) {
+      this.worker.terminate();
+      perfMonitor.trackWorker('ai', -1);
+    }
     this.worker = undefined;
     this.loaded = false;
+    memoryBudget.setBucket('ai', 0);
+    taskScheduler.setAiRunning(false);
+    perfMonitor.updateAi({ state: 'idle', whisperStatus: 'Idle', whisperLoadProgressPct: null });
     for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(reason); }
     this.pending.clear();
   }

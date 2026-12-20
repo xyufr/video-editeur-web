@@ -22,12 +22,9 @@ import { capabilities } from '../../engine/capabilities';
 import { formatBytes, t } from '../../i18n';
 import { resolverFor, useEditor } from '../../state/store';
 import { Modal, Row, Select, Toggle } from '../primitives';
+import { openAiDialog, useDialogTriggers, type AiTab } from './dialogTriggers';
 
-type AiTab = 'transcribe' | 'translate' | 'bilingual' | 'models';
-let requestedTab: AiTab | null = null;
-/** Opens Local AI on a given tab (used by the AI menu). */
-export function openAiDialog(tab: AiTab) { requestedTab = tab; useEditor.getState().setDialog('ai'); }
-
+export { openAiDialog };
 
 export function AiDialog() {
   const open = useEditor((s) => s.dialog === 'ai');
@@ -35,8 +32,14 @@ export function AiDialog() {
   const [states, setStates] = useState<Record<string, ModelState>>({});
   const [usage, setUsage] = useState(0);
   const [webgpu, setWebgpu] = useState(false);
-  const [tab, setTab] = useState<AiTab>('transcribe');
-  useEffect(() => { if (open && requestedTab) { setTab(requestedTab); requestedTab = null; } }, [open]);
+  const requestedTab = useDialogTriggers((s) => s.aiTab);
+  const [tab, setTab] = useState<AiTab>(() => requestedTab ?? 'transcribe');
+  useEffect(() => {
+    if (open && requestedTab) {
+      setTab(requestedTab);
+      useDialogTriggers.getState().setAiTab(null);
+    }
+  }, [open, requestedTab]);
 
   const refresh = useCallback(async () => {
     const next: Record<string, ModelState> = {};

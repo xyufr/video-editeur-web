@@ -3,8 +3,10 @@
 import { reconcileChunks, timedTextToCues, type TimedText } from '../core/subtitles';
 import type { Cue, Language, Project } from '../core/types';
 import { AudioReaders, mixTimeline } from '../engine/audio';
+import { taskScheduler } from '../engine/scheduler';
 import { t } from '../i18n';
 import type { MediaResolver } from '../engine/render';
+import { perfMonitor } from '../perf/monitor';
 import type { AiRequest, AiResponse } from '../workers/ai.worker';
 import { translationRoute, type LangCode, type Variant } from './catalog';
 import { WHISPER_SMALL } from './models/registry';
@@ -22,6 +24,7 @@ class AiWorker {
   private pending = new Map<number, { resolve: (r: AiResponse) => void; reject: (e: Error) => void; progress?: (r: Extract<AiResponse, { type: 'progress' }>) => void }>();
   constructor(readonly variant: Variant) {
     this.worker = new Worker(new URL('../workers/ai.worker.ts', import.meta.url), { type: 'module' });
+    perfMonitor.trackWorker('ai', 1);
     this.worker.onmessage = (e: MessageEvent<AiResponse>) => {
       const p = this.pending.get(e.data.id);
       if (!p) return;
@@ -40,6 +43,7 @@ class AiWorker {
   }
   terminate() {
     this.worker.terminate();
+    perfMonitor.trackWorker('ai', -1);
     for (const p of this.pending.values()) p.reject(new Error('cancelled'));
     this.pending.clear();
   }
@@ -103,6 +107,7 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
   let detected: LangCode | undefined = options.language === 'auto' ? undefined : options.language;
   try {
     for (let i = 0, start = from; start < until; i++, start += step) {
+      await taskScheduler.yieldIfBusy(3);
       onProgress({ stage: 'audio', done: i, total });
       const end = Math.min(until, start + CHUNK_S * 1000);
       const { data, errors: e } = await mixTimeline(speechOnly, readers, start, end, RATE);

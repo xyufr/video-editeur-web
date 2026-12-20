@@ -36,6 +36,7 @@ uniform vec4 uTone;          // highlights, shadows, grayscale, sepia
 uniform vec3 uDetail;        // blur (fraction of height), sharpen, vignette
 uniform float uLutMix;       // 0 = no LUT
 uniform float uLutSize;
+uniform int uHasGrade;       // 0 = identity grade fast-path
 uniform float uAlpha;
 uniform int uTransition;     // 0 none, 1 dissolve, 2 fadeBlack, 3 fadeWhite, 4 slide, 5 zoom
 uniform float uProgress;
@@ -66,6 +67,7 @@ vec2 pictureUV(vec2 P, out bool inside) {
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec3 grade(vec3 c, vec2 P) {
+  if (uHasGrade == 0) return c;
   // CIColorControls: saturation, brightness, contrast
   float l = dot(c, vec3(0.2125, 0.7154, 0.0721));
   c = mix(vec3(l), c, uBCS.z);

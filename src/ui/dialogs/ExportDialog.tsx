@@ -8,7 +8,7 @@ import { clipDuration } from '../../core/clipSpeed';
 import { renderPlacements, speed, subtitleFiles } from '../../core/project';
 import { visibleEnd } from '../../core/splitScreen';
 import { even } from '../../core/geometry';
-import { checkSupport, type ExportProgress, type ExportResult } from '../../engine/exporter';
+import type { ExportProgress, ExportResult } from '../../engine/exporter';
 import { startExport, type ExportJob } from '../../engine/exportClient';
 import { projectSize } from '../../engine/scene';
 import { formatBytes, formatTime, t } from '../../i18n';
@@ -90,8 +90,9 @@ export function ExportDialog() {
   useEffect(() => {
     if (!open) return;
     let alive = true;
-    void Promise.all(FORMATS.map(async (f) => [f.id, await checkSupport({ width: size.width, height: size.height, videoCodec: f.video, audioCodec: f.audio, videoBitrate, audioBitrate })] as const))
-      .then((list) => { if (alive) setSupport(Object.fromEntries(list)); });
+    void import('../../engine/exporter').then(({ checkSupport }) =>
+      Promise.all(FORMATS.map(async (f) => [f.id, await checkSupport({ width: size.width, height: size.height, videoCodec: f.video, audioCodec: f.audio, videoBitrate, audioBitrate })] as const))
+    ).then((list) => { if (alive) setSupport(Object.fromEntries(list)); });
     return () => { alive = false; };
   }, [open, size.width, size.height, videoBitrate, audioBitrate]);
 

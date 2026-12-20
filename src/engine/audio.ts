@@ -9,21 +9,30 @@ import { clipDuration, speedSegments, sourceTimeAtOffset } from '../core/clipSpe
 import { isVideoMuted, layers, music, musicDuration, placements, speed } from '../core/project';
 import type { Project, VideoClip } from '../core/types';
 import { MediaInputs } from './frames';
+import { memoryBudget } from './memoryBudget';
 import type { MediaResolver } from './render';
 import { resample, timeStretch } from './stretch';
 
 export const OUTPUT_RATE = 48000;
 
 export class AudioReader {
+  private acquired = false;
   private track?: Promise<InputAudioTrack | null>;
   private sink?: AudioSampleSink;
   private cache?: { start: number; rate: number; data: Float32Array[] };
+  private scratch = new Float32Array(0);
   private queue: Promise<unknown> = Promise.resolve();
   constructor(private inputs: MediaInputs, private file: Blob) {}
 
+  get cacheBytes(): number {
+    if (!this.cache) return 0;
+    return this.cache.data.reduce((sum, ch) => sum + ch.byteLength, 0);
+  }
+
   private async ensure(): Promise<AudioSampleSink | null> {
     if (this.sink) return this.sink;
-    this.track ??= this.inputs.acquire(this.file).getPrimaryAudioTrack();
+    if (!this.acquired) { this.inputs.acquire(this.file); this.acquired = true; }
+    this.track ??= this.inputs.getPrimaryAudioTrack(this.file);
     const track = await this.track;
     if (!track) return null;
     if (!(await track.canDecode())) throw new Error('audio-codec-unsupported');
@@ -46,7 +55,8 @@ export class AudioReader {
         }
         const offset = Math.round((sample.timestamp - start) * rate);
         const n = sample.numberOfFrames;
-        const tmp = new Float32Array(n);
+        if (this.scratch.length < n) this.scratch = new Float32Array(n);
+        const tmp = this.scratch.subarray(0, n);
         for (let c = 0; c < 2; c++) {
           const plane = Math.min(c, sample.numberOfChannels - 1);
           sample.copyTo(tmp, { planeIndex: plane, format: 'f32-planar' });
@@ -67,8 +77,8 @@ export class AudioReader {
     const run = this.queue.then(async () => {
       const covered = (c: NonNullable<typeof this.cache>) => start >= c.start - 1e-6 && end <= c.start + c.data[0].length / c.rate + 1e-6;
       if (!this.cache || !covered(this.cache)) {
-        // Read ahead (sequential preview/export) but keep the window bounded.
-        const ahead = Math.min(Math.max(end, start + 6), start + 30);
+        // Read ahead (sequential preview/export) but keep the window bounded (max 12 s to limit PCM footprint).
+        const ahead = Math.min(Math.max(end, start + 6), start + 12);
         this.cache = (await this.decode(Math.max(0, start - 0.05), ahead)) ?? undefined;
       }
       const c = this.cache;
@@ -81,14 +91,29 @@ export class AudioReader {
     return run;
   }
 
-  close() { if (this.track) this.inputs.release(this.file); this.cache = undefined; }
+  clearCache() { this.cache = undefined; }
+
+  close() {
+    if (this.acquired) { this.acquired = false; this.inputs.release(this.file); }
+    this.cache = undefined;
+    this.scratch = new Float32Array(0);
+  }
 }
 
 export class AudioReaders {
   private readers = new Map<Blob, AudioReader>();
-  private inputs = new MediaInputs();
-  constructor(private resolver: MediaResolver) {}
+  private inputs: MediaInputs;
+  private ownsInputs: boolean;
+  private trackBudget: boolean;
+
+  constructor(private resolver: MediaResolver, sharedInputs?: MediaInputs, trackBudget = false) {
+    this.inputs = sharedInputs ?? new MediaInputs();
+    this.ownsInputs = !sharedInputs;
+    this.trackBudget = trackBudget;
+  }
+
   setResolver(resolver: MediaResolver) { this.resolver = resolver; }
+
   reader(path: string): AudioReader | undefined {
     const media = this.resolver.media(path);
     if (!media || media.kind === 'image') return undefined;
@@ -96,14 +121,29 @@ export class AudioReaders {
     if (!r) { r = new AudioReader(this.inputs, media.file); this.readers.set(media.file, r); }
     return r;
   }
+
+  reportBudget() {
+    if (!this.trackBudget) return;
+    let total = 0;
+    for (const r of this.readers.values()) total += r.cacheBytes;
+    memoryBudget.setBucket('audio', total);
+  }
+
   /** Close readers of files the project no longer uses. */
   prune(p: Project) {
     const used = new Set<Blob>();
     const paths = [...(p.videoClips ?? []).map((c) => c.path), ...(p.videoLayers ?? []).map((l) => l.clip.path), ...(p.backgroundMusic ?? []).map((m) => m.path)];
     for (const path of paths) { const m = this.resolver.media(path); if (m) used.add(m.file); }
     for (const [file, r] of this.readers) if (!used.has(file)) { r.close(); this.readers.delete(file); }
+    this.reportBudget();
   }
-  dispose() { for (const r of this.readers.values()) r.close(); this.readers.clear(); this.inputs.dispose(); }
+
+  dispose() {
+    for (const r of this.readers.values()) r.close();
+    this.readers.clear();
+    if (this.ownsInputs) this.inputs.dispose();
+    if (this.trackBudget) memoryBudget.setBucket('audio', 0);
+  }
 }
 
 interface Envelope { start: number; end: number; volume: number; fadeIn: number; fadeOut: number }

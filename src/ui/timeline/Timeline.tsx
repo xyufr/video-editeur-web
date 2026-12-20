@@ -10,10 +10,10 @@ import { replacingMusic } from '../../core/music';
 import { clips, layerTrackId, layers, music, removingSubtitleLanguage, setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
 import { t, formatTime } from '../../i18n';
 import { confirmDialog } from '../ConfirmDialog';
-import { latestWaveform, thumbnails, waveformFor, PEAKS } from '../../media/analysis';
+import { latestWaveform, thumbnails, unsubscribeWaveform, waveformFor, PEAKS, PEAKS_MED, PEAKS_LOW } from '../../media/analysis';
 import { deleteSelection, duplicateSelection, dropMedia, splitAtPlayhead, addSubtitle, mergeCues } from '../../state/actions';
 import { mediaForPath, useEditor, type MediaItem } from '../../state/store';
-import { seek } from '../playerBridge';
+import { currentPlayheadMs, scrubEnd, scrubStart, scrubTo, seek, subscribePlayhead } from '../playerBridge';
 import { IconButton } from '../primitives';
 import type { TrackDestination } from '../../core/layers';
 import { buildRows, dragPreview, rowItems, snapPoints, MEDIA_DRAG_TYPE, RULER_H, type DragMode, type Item, type Row } from './model';
@@ -38,17 +38,48 @@ interface DragState {
   item: Item; mode: DragMode; startX: number; startY: number; startMs: number; preview?: Project; error?: boolean; lane?: number; moved: boolean;
 }
 
+/** Binary search for the first item whose `end >= startMs` in a start-sorted list (with max-duration safety). */
+function visibleSlice(items: Item[], visibleStart: number, visibleEnd: number): Item[] {
+  if (items.length <= 32) return items;
+  // Find rightmost index with start <= visibleEnd via binary search
+  let lo = 0, hi = items.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (items[mid].start <= visibleEnd) lo = mid + 1;
+    else hi = mid;
+  }
+  const endIdx = lo;
+  // Scan backwards from visibleStart region (cues/clips on one track rarely overlap much)
+  let lo2 = 0, hi2 = endIdx;
+  while (lo2 < hi2) {
+    const mid = (lo2 + hi2) >>> 1;
+    if (items[mid].end < visibleStart) lo2 = mid + 1;
+    else hi2 = mid;
+  }
+  const startIdx = Math.max(0, lo2 - 2);
+  return items.slice(startIdx, endIdx);
+}
+
+/** Quantized thumbnail interval (seconds) adapted to timeline zoom level. */
+function thumbStepForZoom(pxPerSec: number): number {
+  if (pxPerSec >= 160) return 0.25;
+  if (pxPerSec >= 50) return 0.5;
+  if (pxPerSec >= 20) return 1;
+  if (pxPerSec >= 8) return 2;
+  return 5;
+}
+
 export function Timeline() {
   const project = useEditor((s) => s.project);
   const media = useEditor((s) => s.media);
   const selection = useEditor((s) => s.selection);
-  const playhead = useEditor((s) => s.playhead);
   const playing = useEditor((s) => s.playing);
   const snapping = useEditor((s) => s.prefs.snapping);
   const inPoint = useEditor((s) => s.inPoint), outPoint = useEditor((s) => s.outPoint);
   const apply = useEditor((s) => s.apply);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const playheadElRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 800, height: 240 });
   const [pxPerSec, setPxPerSec] = useState(60);
   const [scroll, setScroll] = useState(0); // ms at left edge
@@ -58,12 +89,43 @@ export function Timeline() {
   const [dropKey, setDropKey] = useState<string | null>(null); // row under media being dragged from the library
   const menuTarget = useRef<Item | null>(null);
   const fitted = useRef(false);
+  const scrollRef = useRef(scroll);
+  const pxPerMsRef = useRef(pxPerSec / 1000);
+  const widthRef = useRef(size.width);
+  const playingRef = useRef(playing);
+  scrollRef.current = scroll;
+  pxPerMsRef.current = pxPerSec / 1000;
+  widthRef.current = size.width;
+  playingRef.current = playing;
 
   const shown = drag?.preview ?? project;
   const lang = useEditor((s) => s.prefs.lang);
   const theme = useEditor((s) => s.prefs.theme);
+  // Cache CSS theme palette per theme instead of calling getComputedStyle 16x per canvas draw
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- palette changes only when theme changes
+  const palette = useMemo(() => readPalette(), [theme]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- labels depend on the interface language
   const rows = useMemo(() => buildRows(shown, { main: t('Main video'), music: t('Music'), layer: (n) => t('Video {0}', n) }), [shown, lang]);
+  // Memoize sorted row items so 1000 cues / 200 clips are not re-filtered on every draw or pointermove
+  const shownItemsByRow = useMemo(() => {
+    const map = new Map<string, Item[]>();
+    for (const row of rows) {
+      const list = rowItems(shown, row);
+      if (list.length > 1) list.sort((a, b) => a.start - b.start);
+      map.set(row.key, list);
+    }
+    return map;
+  }, [shown, rows]);
+  const committedItemsByRow = useMemo(() => {
+    if (shown === project) return shownItemsByRow;
+    const map = new Map<string, Item[]>();
+    for (const row of rows) {
+      const list = rowItems(project, row);
+      if (list.length > 1) list.sort((a, b) => a.start - b.start);
+      map.set(row.key, list);
+    }
+    return map;
+  }, [shown, project, rows, shownItemsByRow]);
   // Rows of the committed project (not the drag preview), for choosing the track a clip is dragged to.
   const baseRows = useMemo(() => { const r = buildRows(project, { main: '', music: '', layer: () => '' }); let y = RULER_H; return { rows: r, tops: r.map((row) => { const top = y; y += row.height + 2; return top; }) }; }, [project]);
   const rowTops = useMemo(() => { let y = RULER_H; return rows.map((r) => { const top = y; y += r.height + 2; return top; }); }, [rows]);
@@ -90,23 +152,34 @@ export function Timeline() {
     if (project.duration === 0) fitted.current = false;
   }, [project.duration, size.width]);
 
-  // Follow the playhead while playing.
+  // GPU-composited CSS transform playhead driven directly by playhead subscription (zero React re-renders & zero canvas redraws during playback!).
   useEffect(() => {
-    if (!playing) return;
-    const x = xOf(playhead);
-    if (x > size.width - 40 || x < 0) setScroll(Math.max(0, playhead - 40 / pxPerMs));
-  }, [playhead, playing, size.width, xOf, pxPerMs]);
+    const positionPlayhead = (ms: number) => {
+      const el = playheadElRef.current;
+      if (!el) return;
+      const x = (ms - scrollRef.current) * pxPerMsRef.current;
+      if (playingRef.current && (x > widthRef.current - 40 || x < 0)) {
+        setScroll(Math.max(0, ms - 40 / pxPerMsRef.current));
+      }
+      el.style.transform = `translate3d(${Math.round(x)}px, 0, 0)`;
+      el.style.opacity = x >= -10 && x <= widthRef.current + 10 ? '1' : '0';
+    };
+    positionPlayhead(currentPlayheadMs());
+    return subscribePlayhead(positionPlayhead);
+  }, [scroll, pxPerMs, size.width]);
 
-  // Waveforms for every audio-bearing file on the timeline.
+  // Waveforms for every audio-bearing file on the timeline (with proper listener cleanup).
   useEffect(() => {
     const files = new Set<Blob>();
-    for (const row of rows) for (const it of rowItems(project, row)) {
+    for (const row of rows) for (const it of (committedItemsByRow.get(row.key) ?? [])) {
       const path = it.kind === 'clip' ? it.clip.path : it.kind === 'music' ? it.music.path : '';
       const m = path ? mediaForPath(media, path) : undefined;
       if (m?.file && m.info?.hasAudio && m.info.canDecodeAudio !== false) files.add(m.file);
     }
-    for (const f of files) void waveformFor(f, () => setTick((n) => n + 1)).catch(() => undefined);
-  }, [project, media, rows]);
+    const onWave = () => setTick((n) => n + 1);
+    for (const f of files) void waveformFor(f, onWave).catch(() => undefined);
+    return () => { for (const f of files) unsubscribeWaveform(f, onWave); };
+  }, [committedItemsByRow, media, rows]);
 
   // ---------------------------------------------------------------- drawing
   useEffect(() => {
@@ -118,7 +191,7 @@ export function Timeline() {
     if (canvas.height !== Math.round(H * dpr)) canvas.height = Math.round(H * dpr);
     const g = canvas.getContext('2d')!;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const pal = readPalette();
+    const pal = palette;
     g.fillStyle = pal.bg;
     g.fillRect(0, 0, W, H);
     const visibleStart = msOf(0), visibleEnd = msOf(W);
@@ -151,7 +224,7 @@ export function Timeline() {
         for (let x = -row.height; x < W; x += 10) { g.beginPath(); g.moveTo(x, top + row.height); g.lineTo(x + row.height, top); g.stroke(); }
         g.restore();
       }
-      for (const it of rowItems(shown, row)) {
+      for (const it of visibleSlice(shownItemsByRow.get(row.key) ?? [], visibleStart, visibleEnd)) {
         if (it.end < visibleStart || it.start > visibleEnd) continue;
         const x0 = xOf(it.start), x1 = xOf(it.end);
         const x = Math.max(-4, x0), w = Math.min(W + 4, x1) - x;
@@ -207,13 +280,9 @@ export function Timeline() {
     // end of project
     const endX = xOf(shown.duration);
     if (endX < W) { g.fillStyle = pal.dim; g.fillRect(endX, RULER_H, W - endX, H); }
-    // playhead
-    const px = Math.round(xOf(playhead)) + 0.5;
-    g.strokeStyle = pal.playhead; g.lineWidth = 1.5; g.beginPath(); g.moveTo(px, 0); g.lineTo(px, H); g.stroke();
-    g.fillStyle = pal.playhead; g.beginPath(); g.moveTo(px - 6, 0); g.lineTo(px + 6, 0); g.lineTo(px, 9); g.closePath(); g.fill();
   // drawClip/drawWave are plain helpers recreated each render; they only read values listed here.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shown, rows, rowTops, size, scroll, scrollY, pxPerMs, playhead, selection, media, drag, tick, inPoint, outPoint, xOf, msOf, theme, dropKey]);
+  }, [shown, rows, shownItemsByRow, rowTops, size, scroll, scrollY, pxPerMs, selection, media, drag, tick, inPoint, outPoint, xOf, msOf, palette, dropKey]);
 
   // ---------------------------------------------------------------- hit testing & dragging
   const hit = (x: number, y: number): { row?: Row; item?: Item; edge?: 'start' | 'end' } => {
@@ -222,7 +291,8 @@ export function Timeline() {
     if (ri < 0) return {};
     const row = rows[ri];
     const ms = msOf(x);
-    const items = rowItems(project, row);
+    const tolMs = 7 / pxPerMs;
+    const items = visibleSlice(committedItemsByRow.get(row.key) ?? [], ms - tolMs, ms + tolMs);
     const item = items.find((it) => ms >= it.start && ms < it.end) ?? items.find((it) => Math.abs(xOf(it.end) - x) < 6 || Math.abs(xOf(it.start) - x) < 6);
     if (!item) return { row };
     const edge = Math.abs(xOf(item.start) - x) < 7 ? 'start' : Math.abs(xOf(item.end) - x) < 7 ? 'end' : undefined;
@@ -231,7 +301,7 @@ export function Timeline() {
 
   const snap = (ms: number, exclude: string): number => {
     if (!snapping) return ms;
-    const pts = snapPoints(project, playhead, exclude, [inPoint, outPoint].filter((v): v is number => v !== undefined));
+    const pts = snapPoints(project, currentPlayheadMs(), exclude, [inPoint, outPoint].filter((v): v is number => v !== undefined));
     let best = ms, dist = 8 / pxPerMs;
     for (const p of pts) if (Math.abs(p - ms) < dist) { dist = Math.abs(p - ms); best = p; }
     return best;
@@ -243,7 +313,7 @@ export function Timeline() {
     if (e.button === 2) { const h = hit(x, y); menuTarget.current = h.item ?? null; if (h.item && !selection.ids.includes(h.item.id)) useEditor.getState().select({ kind: h.item.kind, ids: [h.item.id] }); return; }
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
-    if (y < RULER_H) { seek(msOf(x)); setDrag({ item: { kind: 'cue', id: '__ruler__' } as Item, mode: 'move', startX: x, startY: y, startMs: msOf(x), moved: false }); return; }
+    if (y < RULER_H) { scrubStart(); seek(msOf(x)); setDrag({ item: { kind: 'cue', id: '__ruler__' } as Item, mode: 'move', startX: x, startY: y, startMs: msOf(x), moved: false }); return; }
     const h = hit(x, y);
     if (!h.item) { useEditor.getState().select({ kind: 'none', ids: [] }); seek(msOf(x)); return; }
     const kind = h.item.kind;
@@ -264,7 +334,7 @@ export function Timeline() {
       e.currentTarget.style.cursor = h.edge ? 'ew-resize' : h.item ? (h.item.locked ? 'not-allowed' : 'grab') : 'default';
       return;
     }
-    if (drag.item.id === '__ruler__') { seek(msOf(x)); return; }
+    if (drag.item.id === '__ruler__') { scrubTo(msOf(x)); return; }
     if (!drag.moved && Math.abs(x - drag.startX) < 3 && Math.abs(y - drag.startY) < 3) return;
     let delta = msOf(x) - drag.startMs;
     const it = drag.item;
@@ -299,6 +369,7 @@ export function Timeline() {
   };
 
   const onPointerUp = () => {
+    if (drag?.item.id === '__ruler__') scrubEnd();
     if (drag?.preview && drag.moved && !drag.error && drag.preview !== project) {
       const next = drag.preview;
       apply(() => next);
@@ -354,8 +425,13 @@ export function Timeline() {
             <div ref={wrapRef} className="relative min-w-0 flex-1" onWheel={onWheel} data-testid="timeline-drop"
               onDragOver={onDragOver} onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropKey(null); }} onDrop={onDrop}>
               <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" data-testid="timeline-canvas" data-px-per-ms={pxPerMs} data-scroll-ms={scroll} data-scroll-y={scrollY}
-                onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { setDrag(null); setDropKey(null); }}
+                onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { if (drag?.item.id === '__ruler__') scrubEnd(); setDrag(null); setDropKey(null); }}
                 onDoubleClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); const h = hit(e.clientX - r.left, e.clientY - r.top); if (h.item?.kind === 'cue') document.getElementById('cue-text')?.focus(); }} />
+              {/* GPU-composited playhead overlay (CSS transform, zero canvas redraws during playback) */}
+              <div ref={playheadElRef} className="pointer-events-none absolute bottom-0 left-0 top-0 z-10 will-change-transform" style={{ width: 0 }} data-testid="timeline-playhead">
+                <div className="absolute -left-[6px] top-0 h-0 w-0 border-x-[6px] border-t-[9px] border-x-transparent" style={{ borderTopColor: 'var(--ve-tl-playhead)' }} />
+                <div className="absolute bottom-0 left-[-0.75px] top-0 w-[1.5px]" style={{ backgroundColor: 'var(--ve-tl-playhead)' }} />
+              </div>
             </div>
           </ContextMenu.Trigger>
           <ContextMenu.Portal>
@@ -380,7 +456,7 @@ export function Timeline() {
         {/* The slider zooms while held; releasing it goes back to the whole project (Fit). */}
         <input aria-label={t('Zoom')} type="range" className="!w-40" min={0} max={1} step={0.001} value={Math.log(pxPerSec) / Math.log(2000)}
           onPointerDown={() => window.addEventListener('pointerup', zoomFit, { once: true })}
-          onChange={(e) => { const v = Math.pow(2000, Number(e.target.value)); const anchor = playhead; setPxPerSec(Math.max(1, v)); setScroll(Math.max(0, anchor - (size.width / 2) / (Math.max(1, v) / 1000))); }} />
+          onChange={(e) => { const v = Math.pow(2000, Number(e.target.value)); const anchor = currentPlayheadMs(); setPxPerSec(Math.max(1, v)); setScroll(Math.max(0, anchor - (size.width / 2) / (Math.max(1, v) / 1000))); }} />
       </div>
     </div>
   );
@@ -397,10 +473,11 @@ export function Timeline() {
       const first = Math.max(x0, Math.floor((0 - x0) / tileW) * tileW + x0);
       const wanted: number[] = [];
       const plan: { x: number; time: number }[] = [];
+      const stepSec = thumbStepForZoom(pxPerSec);
       for (let x = first; x < Math.min(x1, W); x += tileW) {
         const offset = (x + tileW / 2 - x0) / pxPerMs;
         const src = isImage ? 0 : displaySourceTime(it.clip, Math.min(offset, it.end - it.start - 1)) / 1000;
-        const q = isImage ? 0 : Math.round(src * 2) / 2; // 0.5 s grid
+        const q = isImage ? 0 : Math.round(src / stepSec) * stepSec;
         wanted.push(q); plan.push({ x, time: q });
       }
       const cache = thumbnails(m.file, [...new Set(wanted)], 72, redraw);
@@ -432,14 +509,20 @@ export function Timeline() {
   function drawWave(g: CanvasRenderingContext2D, file: Blob, x0: number, x1: number, y: number, h: number, skip: number, W: number, sourceAt: (px: number) => number, gain: number) {
     const wave = latestWaveform.get(file);
     if (!wave || !wave.peaks.length) return;
+    // Choose decimated mipmap level based on zoom so zoomed-out waveforms render in O(width)
+    const secsPer2Px = 2 / Math.max(0.0001, pxPerMs) / 1000;
+    const useLow = secsPer2Px >= 0.25 && wave.peaks4.length > 0;
+    const useMed = !useLow && secsPer2Px >= 0.05 && wave.peaks20.length > 0;
+    const arr = useLow ? wave.peaks4 : useMed ? wave.peaks20 : wave.peaks;
+    const rate = useLow ? PEAKS_LOW : useMed ? PEAKS_MED : PEAKS;
     g.fillStyle = 'rgba(255,255,255,0.55)';
     const mid = y + h / 2;
     for (let px = skip; px < Math.min(x1, W) - x0; px += 2) {
       const a = sourceAt(px), b = sourceAt(px + 2);
-      let i0 = Math.floor(Math.min(a, b) * PEAKS), i1 = Math.ceil(Math.max(a, b) * PEAKS);
-      i0 = Math.max(0, i0); i1 = Math.min(wave.peaks.length, Math.max(i1, i0 + 1));
+      let i0 = Math.floor(Math.min(a, b) * rate), i1 = Math.ceil(Math.max(a, b) * rate);
+      i0 = Math.max(0, i0); i1 = Math.min(arr.length, Math.max(i1, i0 + 1));
       let peak = 0;
-      for (let i = i0; i < i1; i++) if (wave.peaks[i] > peak) peak = wave.peaks[i];
+      for (let i = i0; i < i1; i++) if (arr[i] > peak) peak = arr[i];
       const v = Math.min(1, peak * gain) * h / 2;
       if (v > 0.3) g.fillRect(x0 + px, mid - v, 1.5, v * 2);
     }

@@ -5,6 +5,7 @@
 import type { Cue, Language } from '../../core/types';
 import { distributeTranslations, groupCuesForTranslation, type Translation } from '../../core/subtitles';
 import { newId } from '../../core/util';
+import { taskScheduler } from '../../engine/scheduler';
 import type { TranslationProvider } from './provider';
 import { halve, joinPieces, normalizeChinesePunctuation, reviewFlags, splitForModel, unitsFor, type ReviewCode } from './segment';
 
@@ -88,6 +89,8 @@ export async function translateCuesSmall100(provider: TranslationProvider, sourc
   let skipped = 0, flagged = 0, done = 0, cancelled = false;
   onProgress({ done: 0, total: source.length });
   for (const g of groups) {
+    if (options.signal?.aborted) { cancelled = true; break; }
+    await taskScheduler.yieldIfBusy(3, options.signal);
     if (options.signal?.aborted) { cancelled = true; break; }
     let r: TextTranslation;
     try {

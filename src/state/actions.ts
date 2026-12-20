@@ -15,6 +15,7 @@ import { EditError, newId } from '../core/util';
 import { validate } from '../core/validate';
 import { t, tc } from '../i18n';
 import { kindFromName, probeMedia } from '../media/probe';
+import { clearAnalysisCaches, forgetFile } from '../media/analysis';
 import { db } from './db';
 import { mediaForPath, useEditor, type MediaItem } from './store';
 
@@ -115,6 +116,7 @@ export async function removeMedia(id: string) {
   const m = s.media.find((x) => x.id === id);
   if (!m) return;
   if (usageCount(s.project, m) > 0) { s.toast(t('This media is used on the timeline. Delete its clips first.'), 'error'); return; }
+  if (m.file) forgetFile(m.file);
   s.setMedia((list) => list.filter((x) => x.id !== id));
   await db.deleteMedia(id).catch(() => undefined);
 }
@@ -427,6 +429,7 @@ export async function autosave() {
 export async function loadStoredProject(id: string) {
   const record = await db.getProject(id);
   if (!record) return;
+  clearAnalysisCaches();
   const project = parseProjectText(record.json);
   get().replaceProject(project, { id: record.id, name: record.name, savedJson: JSON.stringify(project) });
   const stored = await db.mediaFor(id);
@@ -450,6 +453,7 @@ export async function loadStoredProject(id: string) {
 }
 
 export function newEmptyProject() {
+  clearAnalysisCaches();
   get().replaceProject(newProject(), { id: newId(), name: '' });
   get().setMedia(() => []);
 }

@@ -76,7 +76,8 @@ export interface EditorState {
   project: Project;
   projectId: string;
   projectName: string;
-  /** JSON of the last explicitly saved state (for the unsaved-changes indicator). */
+  /** Reference to the last explicitly saved Project (O(1) dirty check without JSON.stringify). */
+  savedProject: Project;
   savedJson: string;
   revision: number;
   past: Project[];
@@ -109,7 +110,13 @@ export interface EditorState {
 }
 
 let toastId = 1;
-const HISTORY_LIMIT = 200;
+const HISTORY_LIMIT_DEFAULT = 150;
+const HISTORY_LIMIT_LARGE = 60; // Cap snapshot count when project has 500+ cues/clips to keep memory bounded
+
+function historyLimitFor(p: Project): number {
+  const items = p.cues.length + (p.videoClips?.length ?? 0) + (p.videoLayers?.length ?? 0);
+  return items > 500 ? HISTORY_LIMIT_LARGE : HISTORY_LIMIT_DEFAULT;
+}
 
 const initialProject = newProject();
 
@@ -117,7 +124,8 @@ export const useEditor = create<EditorState>((set, get) => ({
   project: initialProject,
   projectId: newId(),
   projectName: '',
-  savedJson: JSON.stringify(initialProject),
+  savedProject: initialProject,
+  savedJson: '',
   revision: 0,
   past: [],
   future: [],
@@ -135,9 +143,10 @@ export const useEditor = create<EditorState>((set, get) => ({
     try {
       const after = fn(before);
       if (after === before) return true;
+      const limit = historyLimitFor(after);
       set((s) => ({
         project: after,
-        past: [...s.past.slice(-HISTORY_LIMIT + 1), before],
+        past: [...s.past.slice(-limit + 1), before],
         future: [],
         revision: s.revision + 1,
         selection: options?.select ?? s.selection,
@@ -151,7 +160,11 @@ export const useEditor = create<EditorState>((set, get) => ({
   },
 
   replaceProject(p, info) {
-    set((s) => ({ project: p, projectId: info.id, projectName: info.name, savedJson: info.savedJson ?? JSON.stringify(p), past: [], future: [], revision: s.revision + 1, selection: { kind: 'none', ids: [] }, playhead: 0 }));
+    set((s) => ({
+      project: p, projectId: info.id, projectName: info.name,
+      savedProject: p, savedJson: info.savedJson ?? '',
+      past: [], future: [], revision: s.revision + 1, selection: { kind: 'none', ids: [] }, playhead: 0,
+    }));
   },
 
   undo() {
@@ -186,10 +199,10 @@ export const useEditor = create<EditorState>((set, get) => ({
   setLut: (path, cube) => set((s) => ({ luts: { ...s.luts, [path]: cube } })),
   setDialog: (dialog) => set({ dialog }),
   setProjectName: (projectName) => set({ projectName }),
-  markSaved: () => set((s) => ({ savedJson: JSON.stringify(s.project) })),
+  markSaved: () => set((s) => ({ savedProject: s.project })),
 }));
 
-export const isDirty = (s: EditorState) => s.savedJson !== JSON.stringify(s.project);
+export const isDirty = (s: Pick<EditorState, 'project' | 'savedProject'>) => s.savedProject !== s.project;
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 
@@ -208,7 +221,7 @@ export function resolverFor(media: MediaItem[], luts: Record<string, CubeLUT>): 
       const m = resolve(path);
       if (!m?.file) return undefined;
       const kind = m.kind === 'image' ? 'image' : m.kind === 'audio' ? 'audio' : 'video';
-      return { file: m.file, kind, width: m.info?.width, height: m.info?.height };
+      return { file: m.file, kind, width: m.info?.width, height: m.info?.height, fps: m.info?.fps };
     },
     lut(path: string) { return luts[path] ?? luts[resolve(path)?.path ?? ''] ; },
   };

@@ -7,7 +7,11 @@ import { clearOpfsExports } from '../../engine/sinks';
 import { LANGS, formatBytes, t } from '../../i18n';
 import { db, storageEstimate } from '../../state/db';
 import { THEMES, useEditor } from '../../state/store';
-import { Modal, Row, Select } from '../primitives';
+import { Modal, Row, Select, SliderField, Toggle } from '../primitives';
+import { perfMonitor } from '../../perf/monitor';
+import { perfStore } from '../../perf/store';
+import { exportPerformanceCsv, exportPerformanceJson } from '../../perf/exporter';
+import type { OverlayMode, PerfSettings, RefreshIntervalMs, ShortcutPreset } from '../../perf/types';
 
 export function SettingsDialog() {
   const open = useEditor((s) => s.dialog === 'settings');
@@ -17,6 +21,8 @@ export function SettingsDialog() {
   const [tab, setTab] = useState<'general' | 'storage' | 'privacy' | 'diagnostics' | 'shortcuts'>('general');
   const [storage, setStorage] = useState<{ usage: number; quota: number; persisted: boolean; models: number; projects: number } | null>(null);
   const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [perf, setPerf] = useState<PerfSettings>(() => perfStore.getSettings());
+  useEffect(() => perfStore.subscribeSettings(setPerf), []);
   const refresh = useCallback(async () => {
     const est = await storageEstimate();
     setStorage({ ...est, models: await modelStorageBytes(), projects: (await db.listProjects()).length });
@@ -67,7 +73,59 @@ export function SettingsDialog() {
             <li>{t('Projects, preferences and model files are stored in this browser\'s site storage.')}</li>
           </ul>
         </div>}
-        {tab === 'diagnostics' && caps && <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[12px]" data-testid="diagnostics-panel">
+        {tab === 'diagnostics' && <div className="flex flex-col gap-3 text-[12px]" data-testid="diagnostics-panel">
+          <div className="rounded-md border border-grid bg-panel2/50 p-3" data-testid="perf-settings-section">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="section-title">{t('Performance Monitor')}</span>
+              <div className="flex items-center gap-1.5">
+                <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => perfStore.resetPosition()}>{t('Reset position')}</button>
+                <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => perfMonitor.resetStats()}>{t('Reset statistics')}</button>
+                <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => exportPerformanceJson(caps)} data-testid="settings-export-perf-json">{t('Export JSON')}</button>
+                <button className="btn !px-2 !py-0.5 text-[11px]" onClick={() => exportPerformanceCsv()}>{t('Export CSV')}</button>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-1">
+              <Toggle label={t('Enable real-time performance monitor')} checked={perf.enabled} onChange={(v) => perfStore.updateSettings({ enabled: v })} testId="perf-setting-enabled" />
+              <Toggle label={t('Show floating overlay')} checked={perf.visible} onChange={(v) => perfStore.updateSettings({ visible: v })} testId="perf-setting-visible" />
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-x-6 gap-y-1">
+              <Row label={t('Display mode')}>
+                <Select<OverlayMode> value={perf.mode} testId="perf-setting-mode" onChange={(v) => perfStore.updateSettings({ mode: v })} options={[
+                  { value: 'micro', label: t('FPS only') },
+                  { value: 'compact', label: t('Compact mode') },
+                  { value: 'detailed', label: t('Detailed mode') },
+                  { value: 'graph', label: t('Graph mode') },
+                ]} />
+              </Row>
+              <Row label={t('Refresh rate')}>
+                <Select<string> value={String(perf.refreshMs)} onChange={(v) => perfStore.updateSettings({ refreshMs: Number(v) as RefreshIntervalMs })} options={[
+                  { value: '250', label: '250 ms' },
+                  { value: '500', label: '500 ms' },
+                  { value: '1000', label: '1000 ms' },
+                  { value: '2000', label: '2000 ms' },
+                ]} />
+              </Row>
+              <Row label={t('Overlay opacity')}>
+                <SliderField value={perf.opacity} min={0.35} max={0.98} step={0.05} format={(v) => `${Math.round(v * 100)}%`} onChange={(v) => perfStore.updateSettings({ opacity: v })} />
+              </Row>
+              <Row label={t('Toggle shortcut')}>
+                <Select<ShortcutPreset> value={perf.shortcut} onChange={(v) => perfStore.updateSettings({ shortcut: v })} options={[
+                  { value: 'Mod+Shift+P', label: '⌘/Ctrl + Shift + P' },
+                  { value: 'Alt+Shift+P', label: 'Alt + Shift + P' },
+                ]} />
+              </Row>
+            </div>
+            <div className="mt-2 grid grid-cols-3 gap-x-4 gap-y-1 border-t border-grid pt-2">
+              <Toggle label={t('Show FPS')} checked={perf.showFps} onChange={(v) => perfStore.updateSettings({ showFps: v })} />
+              <Toggle label={t('Show memory')} checked={perf.showMemory} onChange={(v) => perfStore.updateSettings({ showMemory: v })} />
+              <Toggle label={t('Show GPU')} checked={perf.showGpu} onChange={(v) => perfStore.updateSettings({ showGpu: v })} />
+              <Toggle label={t('Show AI')} checked={perf.showAi} onChange={(v) => perfStore.updateSettings({ showAi: v })} />
+              <Toggle label={t('Show export metrics')} checked={perf.showExport} onChange={(v) => perfStore.updateSettings({ showExport: v })} />
+              <Toggle label={t('Show real-time graphs')} checked={perf.showGraphs} onChange={(v) => perfStore.updateSettings({ showGraphs: v })} />
+              <Toggle label={t('Show performance warnings')} checked={perf.showWarnings} onChange={(v) => perfStore.updateSettings({ showWarnings: v })} />
+            </div>
+          </div>
+          {caps && <div className="grid grid-cols-2 gap-x-6 gap-y-0.5 text-[12px]">
           <span className="text-muted">WebCodecs</span>{yes(caps.webCodecs)}
           <span className="text-muted">WebGL 2</span>{yes(caps.webgl2)}
           <span className="text-muted">WebGPU</span><span>{yes(caps.webgpu)} {caps.webgpuAdapter}</span>
@@ -84,6 +142,7 @@ export function SettingsDialog() {
           <span className="col-span-2 mt-2 text-muted">{t('Decoders (1080p)')}</span>
           {caps.decode.map((e) => <Fragment key={e.codec}><span className="text-muted">{e.codec}</span>{yes(e.ok)}</Fragment>)}
           <span className="col-span-2 mt-2 select-all break-all text-faint">{navigator.userAgent}</span>
+          </div>}
         </div>}
         {tab === 'shortcuts' && <div className="grid grid-cols-[160px_1fr] gap-y-1 text-[13px]">
           {[
@@ -91,6 +150,7 @@ export function SettingsDialog() {
             ['S', t('Split at playhead')], ['⌫ / Delete', t('Delete selection (ripple)')], ['I / O', t('Set in / out point')],
             ['⌘/Ctrl Z', t('Undo')], ['⌘/Ctrl ⇧ Z', t('Redo')], ['⌘/Ctrl C / V', t('Copy / paste clips or subtitles')], ['⌘/Ctrl D', t('Duplicate')],
             ['⌘/Ctrl S', t('Save')], ['⌘/Ctrl E', t('Export')], ['⌘/Ctrl I', t('Import media')], ['+ / −', t('Zoom timeline (⌘/Ctrl + wheel)')],
+            ['⌘/Ctrl ⇧ P', t('Toggle Performance Monitor')],
           ].map(([k, v]) => <Fragment key={k}><span className="kbd w-fit">{k}</span><span>{v}</span></Fragment>)}
           <p className="col-span-2 mt-2 text-[12px] text-muted">{t('Shortcuts are ignored while typing in a text field.')}</p>
         </div>}

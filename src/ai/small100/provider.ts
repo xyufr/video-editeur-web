@@ -4,8 +4,11 @@
 // (the model is then reloaded from local storage). The worker is unloaded after a period without requests;
 // that frees memory and never deletes the stored model.
 import type { Small100Request, Small100Response } from '../../workers/small100.worker';
+import { memoryBudget } from '../../engine/memoryBudget';
+import { taskScheduler } from '../../engine/scheduler';
+import { perfMonitor } from '../../perf/monitor';
 import { small100Manager } from './download';
-import { isSmall100Lang, small100Base, SMALL100_ID } from './meta';
+import { isSmall100Lang, small100Base, SMALL100_BYTES_HINT, SMALL100_ID } from './meta';
 
 export interface TranslationResult { id: string; text: string; unknown: number; truncated: boolean; ms: number; /** the model looped and its output was dropped or repaired */ repeated?: boolean }
 
@@ -53,6 +56,10 @@ export class Small100Provider implements TranslationProvider {
   private seq = 0;
   private idleTimer?: ReturnType<typeof setTimeout>;
   private readonly opts: Required<Omit<Small100Options, 'createWorker'>> & Pick<Small100Options, 'createWorker'>;
+  /** Bounded LRU cache for identical translation requests (zero accuracy loss, skips duplicate WASM runs). */
+  private cache = new Map<string, Omit<TranslationResult, 'id'>>();
+  private cacheHits = 0;
+  private static readonly MAX_CACHE = 2000;
   /** Called when the worker reports corrupted chunks (the download manager repairs only those). */
   onCorrupted?: (parts: string[]) => void;
   /** Called whenever the in-memory state changes (loaded / unloaded). */
@@ -71,6 +78,7 @@ export class Small100Provider implements TranslationProvider {
     w.onerror = (e) => { e.preventDefault?.(); this.crash(new ProviderError(e.message || 'The translation worker failed to start', 'crashed')); };
     w.onmessageerror = () => this.crash(new ProviderError('The translation worker sent an unreadable message', 'crashed'));
     this.worker = w;
+    perfMonitor.trackWorker('ai', 1);
     return w;
   }
 
@@ -106,8 +114,14 @@ export class Small100Provider implements TranslationProvider {
   }
 
   private terminate() {
-    this.worker?.terminate();
+    if (this.worker) {
+      this.worker.terminate();
+      perfMonitor.trackWorker('ai', -1);
+    }
     this.worker = undefined;
+    memoryBudget.setBucket('ai', 0);
+    taskScheduler.setAiRunning(false);
+    perfMonitor.updateAi({ state: 'idle', pendingTranslationTasks: 0 });
     if (this.loaded) { this.loaded = false; this.onState?.(false); }
   }
 
@@ -115,8 +129,15 @@ export class Small100Provider implements TranslationProvider {
     if (this.active) return;
     let job = this.queue.shift();
     while (job?.signal?.aborted) { job.reject(new ProviderError('cancelled', 'cancelled')); job = this.queue.shift(); }
-    if (!job) { this.armIdle(); return; }
+    if (!job) {
+      taskScheduler.setAiRunning(false);
+      perfMonitor.updateAi({ state: 'idle', pendingTranslationTasks: 0 });
+      this.armIdle();
+      return;
+    }
     clearTimeout(this.idleTimer);
+    taskScheduler.setAiRunning(true);
+    perfMonitor.updateAi({ state: job.req.type === 'init' ? 'loading' : 'translating', pendingTranslationTasks: this.queue.length + 1 });
     const w = this.spawn();
     const active: ActiveJob = { ...job };
     // Loading the model takes longer than translating one subtitle.
@@ -148,16 +169,47 @@ export class Small100Provider implements TranslationProvider {
   /** Loads the model from local storage into the worker (no network for model data). */
   async initialize(onProgress?: (loaded: number, total: number) => void, signal?: AbortSignal): Promise<void> {
     if (this.loaded && this.worker) return;
+    perfMonitor.updateAi({ state: 'loading', modelCacheStatus: 'cached', wasmThreads: 1 });
     await this.enqueue({ type: 'init', id: `init-${++this.seq}`, base: this.opts.base }, signal, onProgress);
+    memoryBudget.setBucket('ai', SMALL100_BYTES_HINT);
   }
 
   /** Direct translation of one short text; `target` selects the output language (no pivot language). */
   async translate(text: string, source: string, target: string, signal?: AbortSignal): Promise<TranslationResult> {
     if (!isSmall100Lang(source) || !isSmall100Lang(target)) throw new ProviderError(`SMaLL-100 does not support ${source}→${target}`, 'failed');
     const id = `t-${++this.seq}`;
+    const cacheKey = `${source}|${target}|${text}`;
+    const hit = this.cache.get(cacheKey);
+    if (hit) {
+      // LRU touch
+      this.cache.delete(cacheKey);
+      this.cache.set(cacheKey, hit);
+      this.cacheHits++;
+      perfMonitor.updateAi({ translationCacheHits: this.cacheHits });
+      return { id, ...hit, ms: 0 };
+    }
     const r = await this.enqueue({ type: 'translate', id, base: this.opts.base, text, lang: target }, signal);
     if (r.type !== 'result') throw new ProviderError('Unexpected worker response', 'failed');
-    return { id, text: r.text, unknown: r.unknown, truncated: r.truncated, repeated: r.repeated, ms: r.ms };
+    const result: TranslationResult = { id, text: r.text, unknown: r.unknown, truncated: r.truncated, repeated: r.repeated, ms: r.ms };
+    if (!r.repeated && !r.truncated && r.text.trim()) {
+      if (this.cache.size >= Small100Provider.MAX_CACHE) {
+        const oldest = this.cache.keys().next().value;
+        if (oldest !== undefined) this.cache.delete(oldest);
+      }
+      this.cache.set(cacheKey, { text: r.text, unknown: r.unknown, truncated: r.truncated, repeated: r.repeated, ms: r.ms });
+    }
+    const sentencesPerSec = r.ms > 0 ? 1000 / r.ms : null;
+    // Rough token count estimate: CJK chars ~1 token each, Latin words ~1.3 tokens each
+    const estTokens = Math.max(1, target === 'zh' ? r.text.length : Math.round(r.text.split(/\s+/).length * 1.3));
+    const tokensPerSec = r.ms > 0 ? (estTokens / r.ms) * 1000 : null;
+    perfMonitor.updateAi({
+      translationSpeedMsPerCue: r.ms,
+      translationSentencesPerSec: sentencesPerSec,
+      translationTokensPerSec: tokensPerSec,
+      translationCacheHits: this.cacheHits,
+      pendingTranslationTasks: this.queue.length,
+    });
+    return result;
   }
 
   /** Cancels everything queued, terminates the worker and frees its memory (the stored model stays). */

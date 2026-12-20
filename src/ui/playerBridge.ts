@@ -1,14 +1,50 @@
 // Connects UI controls to the single preview player instance.
+// Provides a zero-React-re-render 60 Hz playhead pub/sub channel for the Preview timecode & Timeline playhead.
 import type { PreviewPlayer } from '../engine/player';
 import { useEditor } from '../state/store';
 
 export const playerRef: { current: PreviewPlayer | null } = { current: null };
 
+type PlayheadListener = (ms: number) => void;
+const playheadListeners = new Set<PlayheadListener>();
+let latestPlayheadMs = 0;
+
+export function currentPlayheadMs(): number {
+  return playerRef.current ? playerRef.current.time : latestPlayheadMs;
+}
+
+export function emitPlayhead(ms: number): void {
+  latestPlayheadMs = ms;
+  for (const fn of playheadListeners) fn(ms);
+}
+
+export function subscribePlayhead(fn: PlayheadListener): () => void {
+  playheadListeners.add(fn);
+  return () => { playheadListeners.delete(fn); };
+}
+
 export function seek(ms: number) {
   const p = useEditor.getState().project;
   const clamped = Math.max(0, Math.min(Math.round(ms), Math.max(0, p.duration)));
+  emitPlayhead(clamped);
   useEditor.getState().setPlayhead(clamped);
   playerRef.current?.seek(clamped);
+}
+
+export function scrubStart() {
+  playerRef.current?.scrubStart();
+}
+
+export function scrubTo(ms: number) {
+  const p = useEditor.getState().project;
+  const clamped = Math.max(0, Math.min(Math.round(ms), Math.max(0, p.duration)));
+  emitPlayhead(clamped);
+  if (playerRef.current) playerRef.current.scrubTo(clamped);
+  else useEditor.getState().setPlayhead(clamped);
+}
+
+export function scrubEnd() {
+  playerRef.current?.scrubEnd();
 }
 
 export function togglePlay() { playerRef.current?.toggle(); }
@@ -22,5 +58,5 @@ export function frameMs(): number {
 
 export function step(frames: number) {
   pause();
-  seek(useEditor.getState().playhead + frames * frameMs());
+  seek(currentPlayheadMs() + frames * frameMs());
 }

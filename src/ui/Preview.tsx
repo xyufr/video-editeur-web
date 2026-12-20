@@ -11,7 +11,7 @@ import { fontRequests, type CueBox } from '../engine/subtitleRenderer';
 import { ensureFonts } from '../engine/fonts';
 import { formatTime, t } from '../i18n';
 import { resolverFor, useEditor, mediaForPath } from '../state/store';
-import { playerRef, step, togglePlay } from './playerBridge';
+import { currentPlayheadMs, emitPlayhead, playerRef, step, subscribePlayhead, togglePlay } from './playerBridge';
 import { IconButton, Select } from './primitives';
 import { EditTools } from './Toolbar';
 
@@ -27,18 +27,26 @@ export function Preview() {
   const luts = useEditor((s) => s.luts);
   const quality = useEditor((s) => s.prefs.previewQuality);
   const compositor = useEditor((s) => s.prefs.compositor);
-  const playhead = useEditor((s) => s.playhead);
   const playing = useEditor((s) => s.playing);
   const selection = useEditor((s) => s.selection);
   const setPrefs = useEditor((s) => s.setPrefs);
   const canvasRef = useRef<HTMLDivElement>(null);
   const areaRef = useRef<HTMLDivElement>(null);
+  const timeTextRef = useRef<HTMLSpanElement>(null);
   const [area, setArea] = useState({ width: 640, height: 360 });
   const [frame, setFrame] = useState<{ cueBoxes: CueBox[]; width: number; height: number; missing: string[]; renderMs: number }>({ cueBoxes: [], width: 1, height: 1, missing: [], renderMs: 0 });
   const [muted, setMuted] = useState(false);
   const [showSubs, setShowSubs] = useState(true);
   const [compare, setCompare] = useState(false);
   const [backend, setBackend] = useState('');
+
+  // Direct DOM timecode updates at 60 Hz without re-rendering React Preview component.
+  useEffect(() => {
+    if (timeTextRef.current) timeTextRef.current.textContent = formatTime(currentPlayheadMs());
+    return subscribePlayhead((ms) => {
+      if (timeTextRef.current) timeTextRef.current.textContent = formatTime(ms);
+    });
+  }, []);
 
   const output = useMemo(() => projectSize(project, (path) => {
     const m = mediaForPath(media, path);
@@ -56,12 +64,20 @@ export function Preview() {
     canvas.dataset.testid = 'preview-canvas';
     host.appendChild(canvas);
     const s = useEditor.getState();
+    let lastMissingKey = '';
     const player = new PreviewPlayer(canvas, resolverFor(s.media, s.luts), {
       time: (ms) => useEditor.getState().setPlayhead(ms),
+      playheadTick: (ms) => emitPlayhead(ms),
       playing: (v) => useEditor.getState().setPlaying(v),
-      frame: (f) => setFrame(f),
+      frame: (f) => {
+        const missingKey = f.missing.join('|');
+        // While playing, skip React setState unless missing-media warning changes (subtitle boxes are hidden while playing).
+        if (player.isPlaying && missingKey === lastMissingKey) return;
+        lastMissingKey = missingKey;
+        setFrame(f);
+      },
       audioErrors: (errors) => console.warn('audio', errors),
-    });
+    }, compositor);
     playerRef.current = player;
     setBackend(player.backend.backend);
     player.setProject(s.project);
@@ -122,7 +138,7 @@ export function Preview() {
           <IconButton label={t('Previous frame')} shortcut="←" onClick={() => step(-1)}><SkipBack size={16} /></IconButton>
           <IconButton label={playing ? t('Pause') : t('Play')} shortcut="Space" onClick={togglePlay} testId="play"><span>{playing ? <Pause size={18} /> : <Play size={18} />}</span></IconButton>
           <IconButton label={t('Next frame')} shortcut="→" onClick={() => step(1)}><SkipForward size={16} /></IconButton>
-          <span className="ml-2 shrink-0 whitespace-nowrap tabular-nums text-[12px]" data-testid="time"><span className="text-ink">{formatTime(playhead)}</span><span className="text-muted"> / {formatTime(project.duration)}</span></span>
+          <span className="ml-2 shrink-0 whitespace-nowrap tabular-nums text-[12px]" data-testid="time"><span ref={timeTextRef} className="text-ink">{formatTime(currentPlayheadMs())}</span><span className="text-muted"> / {formatTime(project.duration)}</span></span>
           <div className="mx-1.5 h-5 w-px shrink-0 bg-grid" />
           <EditTools />
         </div>

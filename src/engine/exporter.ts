@@ -12,6 +12,7 @@ import { validate } from '../core/validate';
 import { AudioReaders, mixOutput, OUTPUT_RATE } from './audio';
 import { createCompositor } from './compositor';
 import { ensureFonts } from './fonts';
+import { MediaInputs } from './frames';
 import { FrameRenderer, type MediaResolver } from './render';
 import { fontRequests } from './subtitleRenderer';
 
@@ -90,10 +91,13 @@ export async function runExport(project: Project, resolver: MediaResolver, setti
   if (settings.burnSubtitles) await ensureFonts(fontRequests(project));
 
   const canvas = new OffscreenCanvas(W, H);
-  const compositor = createCompositor(canvas, settings.compositor ?? 'auto');
-  const renderer = new FrameRenderer(compositor, resolver, false);
-  const readers = new AudioReaders(resolver);
+  const sharedInputs = new MediaInputs();
+  const compositor = createCompositor(canvas, settings.compositor ?? 'auto', false);
+  const renderer = new FrameRenderer(compositor, resolver, false, sharedInputs, false);
+  const readers = new AudioReaders(resolver, sharedInputs, false);
   let bytes = 0;
+  let planarScratch = new Float32Array(0);
+  let lastProgressTs = 0;
   const writable = new WritableStream<StreamTargetChunk>({
     async write(chunk) { await sink.write(chunk.position, chunk.data); bytes = Math.max(bytes, chunk.position + chunk.data.byteLength); },
   });
@@ -125,9 +129,11 @@ export async function runExport(project: Project, resolver: MediaResolver, setti
         errors.forEach((e) => audioWarnings.add(e));
         const n = data[0].length;
         if (n > 0) {
-          const planar = new Float32Array(n * 2);
-          planar.set(data[0], 0); planar.set(data[1], n);
-          const sample = new AudioSample({ data: planar, format: 'f32-planar', numberOfChannels: 2, sampleRate: OUTPUT_RATE, timestamp: audioDone / 1000 });
+          const needed = n * 2;
+          if (planarScratch.length < needed) planarScratch = new Float32Array(needed);
+          planarScratch.set(data[0], 0);
+          planarScratch.set(data[1], n);
+          const sample = new AudioSample({ data: planarScratch.subarray(0, needed), format: 'f32-planar', numberOfChannels: 2, sampleRate: OUTPUT_RATE, timestamp: audioDone / 1000 });
           await audio.add(sample);
           sample.close();
         }
@@ -143,7 +149,11 @@ export async function runExport(project: Project, resolver: MediaResolver, setti
       if (result.missing.length) throw new Error(`media-missing:${[...new Set(result.missing)].join('|')}`);
       const duration = Math.min(frameSeconds, durationMs / 1000 - t);
       await video.add(t, Math.max(duration, 1e-4));
-      if (i % 3 === 0 || i === frames - 1) onProgress({ frame: i + 1, frames, outputMs: t * 1000, durationMs, bytes, elapsedMs: performance.now() - started });
+      const now = performance.now();
+      if (i === 0 || i === frames - 1 || now - lastProgressTs >= 120) {
+        lastProgressTs = now;
+        onProgress({ frame: i + 1, frames, outputMs: t * 1000, durationMs, bytes, elapsedMs: now - started });
+      }
     }
     await pumpAudio(durationMs);
     if (isCancelled()) throw new ExportCancelled();
@@ -161,5 +171,6 @@ export async function runExport(project: Project, resolver: MediaResolver, setti
     }
     renderer.dispose();
     readers.dispose();
+    sharedInputs.dispose();
   }
 }
