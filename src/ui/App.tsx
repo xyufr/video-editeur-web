@@ -175,26 +175,29 @@ export function App() {
         )}
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1">
-            {left > 0 && <>
+            {left > 0 ? <>
               <div style={{ width: left }} className="min-w-0 shrink-0">
                 <Panel title={t('Media')} actions={<IconButton label={t('Hide media panel')} onClick={() => toggle('media')}><PanelLeftClose size={14} /></IconButton>}><MediaPanel /></Panel>
               </div>
               <Splitter axis="x" onDrag={(d) => setPrefs({ leftWidth: clamp(useEditor.getState().prefs.leftWidth + d, 200, 520) })} />
-            </>}
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div className="flex h-7 shrink-0 items-center gap-1 border-b border-grid bg-panel px-1">
-                {left === 0 && <IconButton label={t('Show media panel')} onClick={() => toggle('media')}><PanelLeftOpen size={14} /></IconButton>}
-                <span className="section-title flex-1 text-center">{t('Preview')}</span>
-                {right === 0 && <IconButton label={t('Show inspector')} onClick={() => toggle('inspector')}><PanelRightOpen size={14} /></IconButton>}
+            </> : (
+              <div className="flex shrink-0 flex-col items-center border-r border-grid bg-panel px-0.5 py-1">
+                <IconButton label={t('Show media panel')} onClick={() => toggle('media')}><PanelLeftOpen size={14} /></IconButton>
               </div>
+            )}
+            <div className="flex min-w-0 flex-1 flex-col">
               <div className="min-h-0 flex-1"><Preview /></div>
             </div>
-            {right > 0 && <>
+            {right > 0 ? <>
               <Splitter axis="x" onDrag={(d) => setPrefs({ rightWidth: clamp(useEditor.getState().prefs.rightWidth - d, 240, 560) })} />
               <div style={{ width: right }} className="min-w-0 shrink-0">
                 <Panel title={t('Inspector')} actions={<IconButton label={t('Hide inspector')} onClick={() => toggle('inspector')}><PanelRightClose size={14} /></IconButton>}><Inspector /></Panel>
               </div>
-            </>}
+            </> : (
+              <div className="flex shrink-0 flex-col items-center border-l border-grid bg-panel px-0.5 py-1">
+                <IconButton label={t('Show inspector')} onClick={() => toggle('inspector')}><PanelRightOpen size={14} /></IconButton>
+              </div>
+            )}
           </div>
           <Splitter axis="y" onDrag={(d) => setPrefs({ timelineHeight: clamp(useEditor.getState().prefs.timelineHeight - d, 140, Math.max(160, window.innerHeight - 260)) })} />
           <div style={{ height: prefs.timelineHeight }} className="shrink-0 bg-tl"><Timeline /></div>
