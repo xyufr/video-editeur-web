@@ -3,7 +3,7 @@
 // The ONNX Runtime WebAssembly comes from this site (/ai-runtime), the weights from the model cache the user
 // filled explicitly. Any attempt to fetch a model file that is not in that cache gets a local 404 instead of
 // reaching the network, so nothing is downloaded implicitly. No audio or text ever leaves this worker.
-import { modelFileUrl, modelById, type Variant } from '../ai/catalog';
+import { MODELS, modelFileUrl, modelById, type Variant } from '../ai/catalog';
 import { MODEL_CACHE } from '../ai/modelStore';
 import type { TimedText } from '../core/subtitles';
 
@@ -12,7 +12,7 @@ export type AiRequest =
   | { type: 'translate'; id: number; models: string[]; texts: string[]; batch: number };
 export type AiResponse =
   | { type: 'progress'; id: number; stage: string; done: number; total: number }
-  | { type: 'result'; id: number; segments?: TimedText[][]; texts?: string[]; backend: string }
+  | { type: 'result'; id: number; segments?: TimedText[][]; texts?: string[]; backend: string; language?: 'fr' | 'en' | 'zh' }
   | { type: 'error'; id: number; message: string };
 
 type Transformers = typeof import('@huggingface/transformers');
@@ -40,10 +40,17 @@ async function runtime(webgpu: boolean): Promise<Transformers> {
     t.env.allowLocalModels = false;
     t.env.useCustomCache = true;
     const cache = await caches.open(MODEL_CACHE);
-    t.env.customCache = { match: async (url: string) => (await cache.match(url)) ?? undefined, put: async () => undefined };
+    // Some loaders (config, processor) ask for `resolve/main/…` even when a revision is given: map every request
+    // for a catalogued repo onto its pinned revision, which is what the cache holds.
+    const pinned = (url: string) => {
+      const m = /^https:\/\/huggingface\.co\/([^/]+\/[^/]+)\/resolve\/[^/]+\/(.+)$/.exec(url);
+      const spec = m ? MODELS.find((x) => x.repo === m[1]) : undefined;
+      return spec ? modelFileUrl(spec, decodeURIComponent(m![2])) : url;
+    };
+    const lookup = async (url: string) => (await cache.match(pinned(url))) ?? undefined;
+    t.env.customCache = { match: lookup, put: async () => undefined };
     t.env.fetch = async (input: string | URL) => {
-      const url = String(input);
-      const hit = await cache.match(url);
+      const hit = await lookup(String(input));
       return hit ?? new Response(null, { status: 404, statusText: 'Not downloaded' });
     };
     runtimeBuild = name;
@@ -73,7 +80,34 @@ async function getPipeline(task: 'automatic-speech-recognition' | 'translation',
 }
 
 interface AsrOutput { text: string; chunks?: { timestamp: [number, number | null]; text: string }[] }
-type Asr = (audio: Float32Array, options: Record<string, unknown>) => Promise<AsrOutput>;
+interface TensorLike { data: ArrayLike<number>; dims: number[] }
+type Asr = ((audio: Float32Array, options: Record<string, unknown>) => Promise<AsrOutput>) & {
+  processor: (audio: Float32Array) => Promise<{ input_features: unknown }>;
+  model: ((inputs: Record<string, unknown>) => Promise<{ logits: TensorLike }>) & { generation_config: { lang_to_id: Record<string, number>; decoder_start_token_id: number } };
+};
+
+/**
+ * Whisper language identification restricted to the editor's languages: one decoder step after
+ * <|startoftranscript|> and a comparison of the <|fr|>, <|en|> and <|zh|> logits (what openai/whisper's
+ * detect_language does, limited to three candidates). Transformers.js itself does not detect the language.
+ */
+async function detectLanguage(asr: Asr, audio: Float32Array): Promise<'fr' | 'en' | 'zh'> {
+  const t = await lib!;
+  const { input_features } = await asr.processor(audio.subarray(0, 30 * 16000));
+  const cfg = asr.model.generation_config;
+  const ids = new t.Tensor('int64', BigInt64Array.from([BigInt(cfg.decoder_start_token_id)]), [1, 1]);
+  const { logits } = await asr.model({ input_features, decoder_input_ids: ids });
+  const vocab = logits.dims[logits.dims.length - 1];
+  const base = logits.data.length - vocab;
+  let best: 'fr' | 'en' | 'zh' = 'en', bestScore = -Infinity;
+  for (const lang of ['fr', 'en', 'zh'] as const) {
+    const id = cfg.lang_to_id[`<|${lang}|>`];
+    if (id === undefined) continue;
+    const score = Number(logits.data[base + id]);
+    if (score > bestScore) { bestScore = score; best = lang; }
+  }
+  return best;
+}
 type Mt = (texts: string[], options?: Record<string, unknown>) => Promise<{ translation_text: string }[]>;
 
 async function transcribe(r: Extract<AiRequest, { type: 'transcribe' }>) {
@@ -84,16 +118,18 @@ async function transcribe(r: Extract<AiRequest, { type: 'transcribe' }>) {
   let energy = 0;
   for (let k = 0; k < r.audio.length; k += 16) energy += r.audio[k] * r.audio[k];
   let segments: TimedText[] = [];
+  let language: 'fr' | 'en' | 'zh' | undefined = r.language === 'auto' ? undefined : r.language;
   if (energy / Math.max(1, r.audio.length / 16) >= 1e-6) {
+    language ??= await detectLanguage(asr, r.audio);
     const out = await asr(r.audio, {
       return_timestamps: true, task: 'transcribe', chunk_length_s: 30,
-      ...(r.language === 'auto' ? {} : { language: { fr: 'french', en: 'english', zh: 'chinese' }[r.language] }),
+      language: { fr: 'french', en: 'english', zh: 'chinese' }[language],
     });
     segments = (out.chunks ?? [{ timestamp: [0, length] as [number, number], text: out.text }]).map((c) => ({
       start: r.offset + c.timestamp[0], end: r.offset + Math.min(length, c.timestamp[1] ?? length), text: c.text,
     })).filter((s) => s.text.trim() !== '' && s.end > s.start);
   }
-  post({ type: 'result', id: r.id, segments: [segments], backend: `${r.variant} (${runtimeBuild})` });
+  post({ type: 'result', id: r.id, segments: [segments], backend: `${r.variant} (${runtimeBuild})`, language });
 }
 
 async function translate(r: Extract<AiRequest, { type: 'translate' }>) {

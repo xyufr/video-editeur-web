@@ -88,3 +88,18 @@ export function forgetFile(file: Blob) {
   thumbCache.get(file)?.forEach((b) => b.close());
   thumbCache.delete(file);
 }
+
+/** Exact sample peak of a source range (seconds), read from the full-resolution peak scan. */
+export async function peakOf(file: Blob, start: number, end: number): Promise<number> {
+  const w = await waveformFor(file);
+  const i0 = Math.max(0, Math.floor(start * PEAKS)), i1 = Math.min(w.peaks.length, Math.ceil(end * PEAKS));
+  let peak = 0;
+  for (let i = i0; i < i1; i++) if (w.peaks[i] > peak) peak = w.peaks[i];
+  return peak;
+}
+
+/** Gain that brings a range's sample peak to −1 dBFS, clamped to the target's volume range (music: 0–1, clips: 0–2). */
+export function normalizeGain(peak: number, max = 2): number | undefined {
+  if (!(peak > 1e-4)) return undefined;
+  return Math.max(0.01, Math.min(max, Math.round((0.891 / peak) * 100) / 100));
+}

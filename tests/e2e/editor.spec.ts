@@ -71,6 +71,11 @@ test('music: added on its own lane, beat detection finds ~120 BPM', async ({ pag
   const bpm = Number((await page.getByTestId('bpm').textContent())!.match(/(\d+(?:\.\d+)?)\s*BPM/)![1]);
   expect(bpm).toBeGreaterThan(115);
   expect(bpm).toBeLessThan(125);
+  // Peak normalization: the click track peaks at ≈0.79, so −1 dBFS needs ≈112 %; music volume is capped at 100 %
+  // (native format range), so it goes from the 30 % default to 100 %.
+  expect((await state(page)).project.backgroundMusic![0].volume).toBeCloseTo(0.3);
+  await page.getByTestId('normalize').click();
+  await expect.poll(async () => (await state(page)).project.backgroundMusic![0].volume).toBe(1);
 });
 
 test('subtitle styles: size and position update the project and the preview box', async ({ page }) => {

@@ -57,7 +57,7 @@ export function frameStats(file: string, t: number): { r: number; g: number; b: 
 // ---------------------------------------------------------------- editor state & timeline geometry
 
 export interface EditorSnapshot {
-  project: { duration: number; cues: { id: string; language: string; start: number; end: number; text: string; trackID?: string }[]; videoClips?: { id: string; path: string; sourceStart: number; sourceEnd: number; speed?: number; effects: Record<string, number>; look?: { path?: string; builtIn?: string; intensity: number } }[]; backgroundMusic?: { id: string; path: string; start: number }[]; frenchStyle: { size: number } };
+  project: { duration: number; cues: { id: string; language: string; start: number; end: number; text: string; trackID?: string }[]; videoClips?: { id: string; path: string; sourceStart: number; sourceEnd: number; speed?: number; effects: Record<string, number>; look?: { path?: string; builtIn?: string; intensity: number } }[]; backgroundMusic?: { id: string; path: string; start: number; volume: number }[]; frenchStyle: { size: number } };
   media: { name: string; status: string; path: string }[];
   selection: { kind: string; ids: string[] };
   playhead: number;

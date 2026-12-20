@@ -153,3 +153,14 @@ describe('subtitle language guess', async () => {
     expect(guessLanguage('subs.srt', 'A story begins with you')).toBe('en');
   });
 });
+
+describe('peak normalization', async () => {
+  const { normalizeGain } = await import('../../src/media/analysis');
+  it('targets −1 dBFS within the allowed range', () => {
+    expect(normalizeGain(0.5)).toBeCloseTo(1.78);
+    expect(normalizeGain(0.79, 1)).toBe(1);
+    expect(normalizeGain(0.95)).toBeCloseTo(0.94);
+    expect(normalizeGain(0.1)).toBe(2);
+    expect(normalizeGain(0)).toBeUndefined();
+  });
+});

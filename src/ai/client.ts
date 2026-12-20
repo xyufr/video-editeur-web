@@ -3,6 +3,7 @@
 import { reconcileChunks, timedTextToCues, type TimedText } from '../core/subtitles';
 import type { Cue, Language, Project } from '../core/types';
 import { AudioReaders, mixTimeline } from '../engine/audio';
+import { t } from '../i18n';
 import type { MediaResolver } from '../engine/render';
 import type { AiRequest, AiResponse } from '../workers/ai.worker';
 import { translationRoute, type LangCode, type Variant } from './catalog';
@@ -69,6 +70,10 @@ export function guessTextLanguage(text: string): LangCode {
 /** Transcribes the main video audio of the project (music excluded) to cues in timeline time. */
 export async function transcribeProject(p: Project, resolver: MediaResolver, options: { model: string; variant: Variant; language: LangCode | 'auto' }, onProgress: (p: AiProgress) => void): Promise<{ cues: Cue[]; language: Language; backend: string; audioErrors: string[] }> {
   const speechOnly: Project = { ...p, backgroundMusic: [] };
+  const sources = [...(p.videoClips ?? []).map((c) => c.path), ...(p.videoLayers ?? []).map((l) => l.clip.path)];
+  if (!sources.length) throw new Error(t('There is no video or audio on the timeline'));
+  const offline = [...new Set(sources.filter((path) => !resolver.media(path)).map((path) => path.split('/').pop()))];
+  if (offline.length === new Set(sources).size) throw new Error(t('The media is offline: {0}. Import the files again to relink them.', offline.join(', ')));
   const readers = new AudioReaders(resolver);
   const w = worker(options.variant);
   const duration = p.duration;
@@ -77,6 +82,8 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
   const total = Math.max(1, Math.ceil(Math.max(1, duration - OVERLAP_S * 1000) / step));
   const errors = new Set<string>();
   let backend = '';
+  // 'auto': Whisper identifies the language on the first chunk with sound; later chunks reuse it.
+  let detected: LangCode | undefined = options.language === 'auto' ? undefined : options.language;
   try {
     for (let i = 0, start = 0; start < duration; i++, start += step) {
       onProgress({ stage: 'audio', done: i, total });
@@ -86,8 +93,9 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
       const mono = new Float32Array(data[0].length);
       for (let k = 0; k < mono.length; k++) mono[k] = (data[0][k] + data[1][k]) * 0.5;
       onProgress({ stage: 'transcribing', done: i, total });
-      const r = await w.call({ type: 'transcribe', model: options.model, variant: options.variant, audio: mono, offset: start / 1000, language: options.language }, (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'transcribing', done: i, total }), [mono.buffer]);
+      const r = await w.call({ type: 'transcribe', model: options.model, variant: options.variant, audio: mono, offset: start / 1000, language: detected ?? 'auto' }, (pr) => onProgress({ stage: pr.stage === 'loading' ? 'loading' : 'transcribing', done: i, total }), [mono.buffer]);
       backend = r.backend;
+      detected ??= r.language;
       chunks.push(r.segments?.[0] ?? []);
       if (end >= duration) break;
     }
@@ -96,7 +104,7 @@ export async function transcribeProject(p: Project, resolver: MediaResolver, opt
   }
   onProgress({ stage: 'transcribing', done: total, total });
   const segments = reconcileChunks(chunks);
-  const language: Language = options.language === 'auto' ? guessTextLanguage(segments.map((s) => s.text).join(' ')) : options.language;
+  const language: Language = detected ?? (options.language === 'auto' ? guessTextLanguage(segments.map((s) => s.text).join(' ')) : options.language);
   return { cues: timedTextToCues(segments, language, duration), language, backend, audioErrors: [...errors] };
 }
 

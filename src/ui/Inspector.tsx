@@ -17,7 +17,7 @@ import { FONT_CHOICES } from '../engine/fonts';
 import { formatTime, t, tc } from '../i18n';
 import { splitCue, updateCue } from '../state/actions';
 import { useEditor } from '../state/store';
-import { detectBeats } from '../media/analysis';
+import { detectBeats, normalizeGain, peakOf } from '../media/analysis';
 import { ColorField, IconButton, NumberField, Row, Section, Select, SliderField, Toggle } from './primitives';
 
 const sec = (ms: number) => Math.round(ms) / 1000;
@@ -196,6 +196,7 @@ function ClipInspector({ clip, isLayer, isFirst }: { clip: VideoClip; isLayer: b
       </Section>
       <Section title={t('Audio')}>
         <Row label={t('Volume')}><SliderField value={clip.volume ?? 1} min={0} max={2} format={(v) => `${Math.round(v * 100)}%`} testId="clip-volume" onChange={(v) => update({ ...clip, volume: v === 1 ? undefined : v })} /></Row>
+        <Row label=""><NormalizeButton max={2} path={clip.path} start={clip.sourceStart} end={clip.sourceEnd} onGain={(g) => update({ ...clip, volume: g === 1 ? undefined : g })} /></Row>
         <Row label={t('Fade in')}><NumberField value={sec(e.fadeIn)} step={0.1} min={0} suffix="s" onChange={(v) => fx({ fadeIn: Math.round(v * 1000) })} /></Row>
         <Row label={t('Fade out')}><NumberField value={sec(e.fadeOut)} step={0.1} min={0} suffix="s" onChange={(v) => fx({ fadeOut: Math.round(v * 1000) })} /></Row>
         <p className="text-[11px] text-muted">{t('Fades apply to picture and sound, like the native app.')}</p>
@@ -276,7 +277,8 @@ function MusicInspector({ m }: { m: BackgroundMusic }) {
     <>
       <Section title={t('Music')}>
         <p className="truncate text-[12px]">{m.path.split(/[\\/]/).pop()}</p>
-        <Row label={t('Volume')}><SliderField value={m.volume} min={0} max={2} format={(v) => `${Math.round(v * 100)}%`} testId="music-volume" onChange={(v) => update({ volume: v })} /></Row>
+        <Row label={t('Volume')}><SliderField value={m.volume} min={0} max={1} format={(v) => `${Math.round(v * 100)}%`} testId="music-volume" onChange={(v) => update({ volume: v })} /></Row>
+        <Row label=""><NormalizeButton max={1} path={m.path} start={m.sourceStart} end={m.sourceEnd} onGain={(g) => update({ volume: g })} /></Row>
         <Row label={t('Start')}><NumberField value={sec(m.start)} step={0.1} min={0} suffix="s" onChange={(v) => update({ start: Math.round(v * 1000) })} /></Row>
         <Row label={t('Source in')}><NumberField value={sec(m.sourceStart)} step={0.1} min={0} suffix="s" onChange={(v) => update({ sourceStart: Math.round(v * 1000) })} /></Row>
         <Row label={t('Source out')}><NumberField value={sec(m.sourceEnd)} step={0.1} min={0} suffix="s" onChange={(v) => update({ sourceEnd: Math.round(v * 1000) })} /></Row>
@@ -286,6 +288,24 @@ function MusicInspector({ m }: { m: BackgroundMusic }) {
       <BeatTools m={m} />
     </>
   );
+}
+
+/** Peak normalization to −1 dBFS over the clip's source range (sample peak, not loudness/LUFS). */
+function NormalizeButton({ path, start, end, max, onGain }: { path: string; start: number; end: number; max: number; onGain: (gain: number) => void }) {
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    const s = useEditor.getState();
+    const item = s.media.find((x) => x.path === path) ?? s.media.find((x) => x.name === path.split(/[\\/]/).pop());
+    if (!item?.file) { s.toast(t('The media file is offline'), 'error'); return; }
+    setBusy(true);
+    try {
+      const gain = normalizeGain(await peakOf(item.file, start / 1000, end / 1000), max);
+      if (gain === undefined) s.toast(t('No audio signal to normalize'), 'warning');
+      else { onGain(gain); s.toast(t('Volume set to {0} (peak −1 dBFS)', `${Math.round(gain * 100)}%`), 'success'); }
+    } catch { s.toast(t('No audio signal to normalize'), 'warning'); }
+    finally { setBusy(false); }
+  };
+  return <button className="btn" disabled={busy} data-testid="normalize" onClick={run}>{busy ? t('Analyzing…') : t('Normalize peak')}</button>;
 }
 
 function BeatTools({ m }: { m: BackgroundMusic }) {
