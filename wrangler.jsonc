@@ -1,0 +1,17 @@
+{
+  // Static-assets-only Worker: no Worker script, no bindings, no paid services.
+  // Every request is served directly from ./dist by Cloudflare's asset layer.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "video-editeur",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "single-page-application",
+    "html_handling": "auto-trailing-slash"
+  },
+  "workers_dev": true,
+  "preview_urls": false
+  // Custom domain (add only after the zone xyufr.com is on this Cloudflare account and you have
+  // decided to publish; see docs/DEPLOYMENT.md):
+  // "routes": [{ "pattern": "video.xyufr.com", "custom_domain": true }]
+}

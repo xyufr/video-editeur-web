@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.wrangler/
+coverage/
+test-results/
+playwright-report/
+tests/fixtures/generated/
+public/fonts/
+public/ai-runtime/
+.DS_Store
+*.local
+.env
+.dev.vars
