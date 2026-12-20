@@ -2,6 +2,7 @@
 // until the user confirms the download dialog; the size shown is the model's real size from its manifest.
 // Every control maps to the shared download manager: download, import, pause, resume, cancel, retry, repair
 // (only the corrupted chunks), update, delete, plus a model-specific test.
+import { confirmDialog } from '../ConfirmDialog';
 import { Cpu, Download, FolderInput, Loader2, Pause, Play, RotateCcw, Trash2, X, Zap } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { managerFor, type ModelInstallState } from '../../ai/models/manager';
@@ -55,7 +56,13 @@ export function ModelCard({ d, tid, title, badge, description, languages, runtim
   const run = (p: Promise<unknown>) => p.catch((e: Error) => toast(t('Download failed: {0}', e.message), 'error'));
   const start = () => { setConsent(false); void run(m.download().then(() => { if (m.state.status === 'installed') toast(t('{0} downloaded', d.title), 'success'); })); };
   const remove = async () => {
-    if (!window.confirm(t('Delete {0} from this device? Your projects and subtitles are not affected.', d.title))) return;
+    const ok = await confirmDialog({
+      title: t('Delete {0} from this device?', d.title),
+      items: st.status === 'installed' || st.loaded > 0 ? [exactSize(st.status === 'installed' ? total : st.loaded)] : undefined,
+      note: t('Your projects and subtitles are not affected. The model can be downloaded again later.'),
+      confirmLabel: t('Delete model'),
+    });
+    if (!ok) return;
     await dispose();
     await m.remove();
     toast(t('{0} was deleted from this device', d.title), 'info');

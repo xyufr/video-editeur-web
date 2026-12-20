@@ -2,6 +2,7 @@
 // from this site only after the user confirms a dialog that shows size, memory, languages, backend and licence.
 // Models of earlier versions (Whisper tiny/base/small, OPUS-MT) are never downloaded from Hugging Face any more:
 // copies already on this device keep working, and their files can be imported from a folder.
+import { confirmDialog } from '../ConfirmDialog';
 import { Cpu, FolderInput, Loader2, Trash2, Zap } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { small100Manager } from '../../ai/small100/download';
@@ -98,7 +99,10 @@ export function AiDialog() {
                     {st?.complete ? (
                       <>
                         <span className="flex-1 text-accent" data-testid="model-ready">{t('Ready (stored on this device)')}</span>
-                        <button className="btn !py-0.5" onClick={async () => { await deleteModel(m, v); void refresh(); }}><Trash2 size={13} />{t('Delete')}</button>
+                        <button className="btn !py-0.5" onClick={async () => {
+                          const ok = await confirmDialog({ title: t('Delete {0} from this device?', `${m.title}${v ? ` (${v})` : ''}`), note: t('Your projects and subtitles are not affected. Imported models must be imported again.'), confirmLabel: t('Delete model') });
+                          if (ok) { await deleteModel(m, v); void refresh(); }
+                        }}><Trash2 size={13} />{t('Delete')}</button>
                       </>
                     ) : (
                       <>

@@ -320,3 +320,30 @@ test('delete a timeline track: asks first, cancel keeps it, undo restores it, lo
   expect(s.project.videoClips?.length).toBe(1);
   expect(s.project.cues.filter((c) => c.language === 'zh').length).toBe(zh);
 });
+
+test('delete a saved project: in-app confirmation, cancel keeps it', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4');
+  await page.keyboard.press('ControlOrMeta+s');
+  await expect(page.getByTestId('toast-success').last()).toContainText('saved');
+  // A second project, so the first one (not open) can be deleted.
+  page.once('dialog', (d) => void d.accept());
+  await page.getByTestId('menu-file').click();
+  await page.getByText('New project').click();
+  await page.getByTestId('menu-file').click();
+  await page.getByTestId('menu-projects').click();
+  const rows = page.getByTestId('project-row');
+  await expect(rows.first()).toBeVisible();
+  const before = await rows.count();
+  const del = rows.first().getByRole('button', { name: 'Delete' });
+  await del.click();
+  await expect(page.getByTestId('confirm-title')).toContainText('Delete the project');
+  await expect(page.getByTestId('confirm-permanent')).toHaveText('This cannot be undone.');
+  await page.getByTestId('confirm-cancel').click();
+  await expect(page.getByTestId('projects-dialog')).toBeVisible();
+  await expect(rows).toHaveCount(before);
+  await del.click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(rows).toHaveCount(before - 1);
+  await expect(page.getByTestId('projects-dialog')).toBeVisible();
+});

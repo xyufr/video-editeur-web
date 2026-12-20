@@ -411,7 +411,7 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
     void confirmDialog({
       title: t('Delete the track "{0}"?', row.label),
       items: parts,
-      note: t('You can undo this with Ctrl/Cmd+Z.'),
+      undoable: true,
       confirmLabel: t('Delete track'),
     }).then((ok) => { if (ok) apply(fn, { select: { kind: 'none', ids: [] } }); });
   };

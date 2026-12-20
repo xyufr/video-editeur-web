@@ -1,4 +1,5 @@
 // Preferences, storage management, privacy statement and diagnostics (all values measured in this browser).
+import { confirmDialog } from '../ConfirmDialog';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { clearAllModels, modelStorageBytes } from '../../ai/modelStore';
 import { capabilities, type Capabilities } from '../../engine/capabilities';
@@ -49,7 +50,10 @@ export function SettingsDialog() {
           <div className="flex flex-wrap gap-2">
             {!storage.persisted && <button className="btn" onClick={async () => { const ok = await navigator.storage?.persist?.(); toast(ok ? t('Persistent storage granted') : t('The browser declined persistent storage'), ok ? 'success' : 'info'); void refresh(); }}>{t('Request persistent storage')}</button>}
             <button className="btn" onClick={async () => { await clearOpfsExports(); toast(t('Temporary export files removed'), 'success'); void refresh(); }}>{t('Clear temporary export files')}</button>
-            <button className="btn btn-danger" onClick={async () => { if (confirm(t('Delete all downloaded AI models? They can be downloaded again later.'))) { await clearAllModels(); void refresh(); } }}>{t('Delete AI models')}</button>
+            <button className="btn btn-danger" onClick={async () => {
+              const ok = await confirmDialog({ title: t('Delete all downloaded AI models?'), note: t('Your projects and subtitles are not affected. The models can be downloaded again later.'), confirmLabel: t('Delete AI models') });
+              if (ok) { await clearAllModels(); void refresh(); }
+            }}>{t('Delete AI models')}</button>
           </div>
           <p className="mt-2 rounded-md border border-warn/40 bg-warn/10 p-2 text-[12px]">{t('Clearing this site\'s data in the browser settings deletes saved projects, file permissions and downloaded models. Your original media files on disk are never affected. Save important projects as .frzh files.')}</p>
         </div>}

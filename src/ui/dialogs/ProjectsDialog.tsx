@@ -1,4 +1,5 @@
 // Project manager: recent projects stored in this browser, open/rename/duplicate/delete, open a .frzh file.
+import { confirmDialog } from '../ConfirmDialog';
 import { Copy, FolderOpen, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { newId } from '../../core/util';
@@ -61,7 +62,12 @@ export function ProjectsDialog() {
               refresh();
             }}><Copy size={14} /></IconButton>
             <IconButton label={t('Delete')} disabled={p.id === currentId} onClick={async () => {
-              if (!confirm(t('Delete "{0}" from this browser? Your media files are not affected.', p.name))) return;
+              const ok = await confirmDialog({
+                title: t('Delete the project "{0}"?', p.name),
+                note: t('It is removed from this browser. Your media files on disk are not affected.'),
+                confirmLabel: t('Delete project'),
+              });
+              if (!ok) return;
               await db.deleteProject(p.id); refresh();
             }}><Trash2 size={14} /></IconButton>
           </li>

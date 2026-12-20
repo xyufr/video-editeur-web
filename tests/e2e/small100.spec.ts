@@ -206,8 +206,16 @@ test('E: a corrupted chunk is detected and repaired alone; delete and reinstall'
 
   // Delete keeps projects and subtitles.
   const cues = (await state(page)).project.cues.length;
-  page.once('dialog', (d) => void d.accept());
   await page.getByTestId('small100-delete').click();
+  // In-app dialog, on top of the AI dialog: Esc closes only the confirmation.
+  await expect(page.getByTestId('confirm-items')).toHaveText('249.6 MB (238.0 MiB)');
+  await expect(page.getByTestId('confirm-permanent')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('confirm-dialog')).toBeHidden();
+  await expect(page.getByTestId('ai-dialog')).toBeVisible();
+  await expect(card()).toHaveAttribute('data-status', 'installed');
+  await page.getByTestId('small100-delete').click();
+  await page.getByTestId('confirm-ok').click();
   await expect(card()).toHaveAttribute('data-status', 'not-installed');
   expect((await state(page)).project.cues.length).toBe(cues);
   const left = await page.evaluate(async () => { try { await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle('small100-fr-zh-en').then((d) => d.getDirectoryHandle('v2')); return true; } catch { return false; } });

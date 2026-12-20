@@ -1,7 +1,7 @@
 // In-app confirmation dialog (replaces window.confirm for destructive actions): themed like the rest of the
 // editor, lists what will be removed, focuses Cancel first so Enter never deletes by accident, Esc cancels.
 import * as Dialog from '@radix-ui/react-dialog';
-import { Trash2, Undo2 } from 'lucide-react';
+import { CircleAlert, Info, Trash2, Undo2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { t } from '../i18n';
 
@@ -9,7 +9,10 @@ export interface ConfirmOptions {
   title: string;
   /** Short lines such as "54 subtitles", shown as a list of what will be removed. */
   items?: string[];
+  /** Extra information (e.g. "Your media files are not affected."). */
   note?: string;
+  /** Ctrl/Cmd+Z can bring it back; otherwise the dialog says the action cannot be undone. */
+  undoable?: boolean;
   confirmLabel?: string;
 }
 
@@ -27,6 +30,19 @@ export function ConfirmDialogHost() {
   const cancelRef = useRef<HTMLButtonElement>(null);
   useEffect(() => { show = setPending; return () => { show = undefined; }; }, []);
   const close = (ok: boolean) => { pending?.resolve(ok); setPending(null); };
+  // Esc closes only this dialog, even on top of another one (whose own Escape listener would run first).
+  useEffect(() => {
+    if (!pending) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pending.resolve(false);
+      setPending(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [pending]);
   return (
     <Dialog.Root open={!!pending} onOpenChange={(o) => { if (!o) close(false); }}>
       <Dialog.Portal>
@@ -48,7 +64,10 @@ export function ConfirmDialogHost() {
                         </ul>
                       </>
                     ) : null}
-                    {pending.note && <div className="flex items-center gap-1.5 text-[12px]"><Undo2 size={13} />{pending.note}</div>}
+                    {pending.note && <div className="flex items-start gap-1.5 text-[12px]" data-testid="confirm-note"><Info size={13} className="mt-0.5 shrink-0" />{pending.note}</div>}
+                    {pending.undoable
+                      ? <div className="flex items-center gap-1.5 text-[12px]"><Undo2 size={13} />{t('You can undo this with Ctrl/Cmd+Z.')}</div>
+                      : <div className="flex items-center gap-1.5 text-[12px] font-medium text-danger" data-testid="confirm-permanent"><CircleAlert size={13} />{t('This cannot be undone.')}</div>}
                   </div>
                 </Dialog.Description>
               </div>
