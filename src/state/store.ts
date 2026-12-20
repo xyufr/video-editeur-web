@@ -32,6 +32,8 @@ export interface Selection { kind: SelectionKind; ids: string[] }
 export interface Toast { id: number; kind: 'info' | 'error' | 'success' | 'warning'; text: string; action?: { label: string; run: () => void } }
 
 export type PanelId = 'media' | 'inspector' | 'timeline';
+export type SaveStatus = 'idle' | 'unsaved' | 'saving' | 'saved' | 'error';
+export type AutosaveIntervalMs = 1500 | 5000 | 15000 | 30000;
 
 export interface Prefs {
   lang: Lang;
@@ -46,6 +48,10 @@ export interface Prefs {
   theme: Theme;
   /** Translation engine (remembered locally). */
   translationEngine: 'auto' | 'small100' | 'opus';
+  /** Automatically persist project changes to this browser's IndexedDB. */
+  autosave: boolean;
+  /** Debounce delay (ms) before an automatic save runs after edits pause. */
+  autosaveIntervalMs: AutosaveIntervalMs;
 }
 
 export type Theme = 'dark' | 'light' | 'sunny';
@@ -65,6 +71,7 @@ function loadPrefs(): Prefs {
   const defaults: Prefs = {
     lang: detectLanguage(), previewQuality: 'auto', snapping: true, leftWidth: 280, rightWidth: 320, timelineHeight: 300,
     collapsed: {}, showDiagnostics: false, compositor: 'auto', theme: 'dark', translationEngine: 'auto',
+    autosave: true, autosaveIntervalMs: 1500,
   };
   try {
     const raw = localStorage.getItem(PREFS_KEY);
@@ -76,9 +83,13 @@ export interface EditorState {
   project: Project;
   projectId: string;
   projectName: string;
-  /** Reference to the last explicitly saved Project (O(1) dirty check without JSON.stringify). */
+  /** Reference to the last saved Project & name (O(1) dirty check without JSON.stringify). */
   savedProject: Project;
+  savedProjectName: string;
   savedJson: string;
+  saveStatus: SaveStatus;
+  lastSavedAt: number | null;
+  saveError: string | null;
   revision: number;
   past: Project[];
   future: Project[];
@@ -93,7 +104,7 @@ export interface EditorState {
   outPoint?: number;
   dialog: null | 'export' | 'ai' | 'settings' | 'projects' | 'shortcuts' | 'about' | 'relink';
   apply(fn: (p: Project) => Project, options?: { select?: Selection }): boolean;
-  replaceProject(p: Project, info: { id: string; name: string; savedJson?: string }): void;
+  replaceProject(p: Project, info: { id: string; name: string; savedJson?: string; savedAt?: number | null }): void;
   undo(): void;
   redo(): void;
   setPlayhead(ms: number): void;
@@ -106,7 +117,8 @@ export interface EditorState {
   setLut(path: string, cube: CubeLUT): void;
   setDialog(d: EditorState['dialog']): void;
   setProjectName(name: string): void;
-  markSaved(): void;
+  setSaveState(patch: { saveStatus?: SaveStatus; lastSavedAt?: number | null; saveError?: string | null }): void;
+  markSaved(snapshot?: { project: Project; projectName: string; projectId: string }, savedAt?: number): void;
 }
 
 let toastId = 1;
@@ -130,7 +142,11 @@ export const useEditor = create<EditorState>((set, get) => ({
   projectId: newId(),
   projectName: '',
   savedProject: initialProject,
+  savedProjectName: '',
   savedJson: '',
+  saveStatus: 'idle',
+  lastSavedAt: null,
+  saveError: null,
   revision: 0,
   past: [],
   future: [],
@@ -155,6 +171,8 @@ export const useEditor = create<EditorState>((set, get) => ({
         future: [],
         revision: s.revision + 1,
         selection: options?.select ?? s.selection,
+        saveStatus: s.savedProject === after && s.savedProjectName === s.projectName ? (s.lastSavedAt ? 'saved' : 'idle') : 'unsaved',
+        saveError: null,
       }));
       return true;
     } catch (error) {
@@ -166,9 +184,13 @@ export const useEditor = create<EditorState>((set, get) => ({
 
   replaceProject(p, info) {
     livePlayheadMs = 0;
+    const savedAt = info.savedAt ?? null;
     set((s) => ({
       project: p, projectId: info.id, projectName: info.name,
-      savedProject: p, savedJson: info.savedJson ?? '',
+      savedProject: p, savedProjectName: info.name, savedJson: info.savedJson ?? '',
+      saveStatus: savedAt || info.savedJson ? 'saved' : 'idle',
+      lastSavedAt: savedAt,
+      saveError: null,
       past: [], future: [], revision: s.revision + 1, selection: { kind: 'none', ids: [] }, playhead: 0,
     }));
   },
@@ -176,13 +198,23 @@ export const useEditor = create<EditorState>((set, get) => ({
   undo() {
     const { past, project, future } = get();
     if (!past.length) return;
-    set((s) => ({ project: past[past.length - 1], past: past.slice(0, -1), future: [project, ...future], revision: s.revision + 1 }));
+    const next = past[past.length - 1];
+    set((s) => ({
+      project: next, past: past.slice(0, -1), future: [project, ...future], revision: s.revision + 1,
+      saveStatus: s.savedProject === next && s.savedProjectName === s.projectName ? (s.lastSavedAt ? 'saved' : 'idle') : 'unsaved',
+      saveError: null,
+    }));
   },
 
   redo() {
     const { past, project, future } = get();
     if (!future.length) return;
-    set((s) => ({ project: future[0], past: [...past, project], future: future.slice(1), revision: s.revision + 1 }));
+    const next = future[0];
+    set((s) => ({
+      project: next, past: [...past, project], future: future.slice(1), revision: s.revision + 1,
+      saveStatus: s.savedProject === next && s.savedProjectName === s.projectName ? (s.lastSavedAt ? 'saved' : 'idle') : 'unsaved',
+      saveError: null,
+    }));
   },
 
   setPlayhead: (ms) => {
@@ -208,11 +240,39 @@ export const useEditor = create<EditorState>((set, get) => ({
   setMedia: (fn) => set((s) => ({ media: fn(s.media) })),
   setLut: (path, cube) => set((s) => ({ luts: { ...s.luts, [path]: cube } })),
   setDialog: (dialog) => set({ dialog }),
-  setProjectName: (projectName) => set({ projectName }),
-  markSaved: () => set((s) => ({ savedProject: s.project, savedJson: s.savedJson || 'saved' })),
+  setProjectName: (projectName) => set((s) => {
+    if (projectName === s.projectName) return s;
+    const dirty = s.savedProject !== s.project || s.savedProjectName !== projectName;
+    return {
+      projectName,
+      revision: s.revision + 1,
+      saveStatus: dirty ? 'unsaved' : (s.lastSavedAt ? 'saved' : 'idle'),
+      saveError: null,
+    };
+  }),
+  setSaveState: (patch) => set((s) => ({
+    saveStatus: patch.saveStatus ?? s.saveStatus,
+    lastSavedAt: patch.lastSavedAt !== undefined ? patch.lastSavedAt : s.lastSavedAt,
+    saveError: patch.saveError !== undefined ? patch.saveError : s.saveError,
+  })),
+  markSaved: (snapshot, savedAt = Date.now()) => set((s) => {
+    if (snapshot && s.projectId !== snapshot.projectId) return s;
+    const savedProject = snapshot ? snapshot.project : s.project;
+    const savedProjectName = snapshot ? snapshot.projectName : s.projectName;
+    const stillDirty = savedProject !== s.project || savedProjectName !== s.projectName;
+    return {
+      savedProject,
+      savedProjectName,
+      savedJson: s.savedJson || 'saved',
+      lastSavedAt: savedAt,
+      saveStatus: stillDirty ? 'unsaved' : 'saved',
+      saveError: null,
+    };
+  }),
 }));
 
-export const isDirty = (s: Pick<EditorState, 'project' | 'savedProject'>) => s.savedProject !== s.project;
+export const isDirty = (s: Pick<EditorState, 'project' | 'savedProject' | 'projectName' | 'savedProjectName'>) =>
+  s.savedProject !== s.project || s.savedProjectName !== s.projectName;
 
 const baseName = (path: string) => path.split(/[\\/]/).pop() ?? path;
 

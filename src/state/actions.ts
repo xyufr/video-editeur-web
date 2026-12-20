@@ -16,6 +16,7 @@ import { validate } from '../core/validate';
 import { t, tc } from '../i18n';
 import { kindFromName, probeMedia } from '../media/probe';
 import { clearAnalysisCaches, forgetFile } from '../media/analysis';
+import { AutosaveController } from './autosave';
 import { db } from './db';
 import { getLivePlayhead, mediaForPath, useEditor, type MediaItem } from './store';
 
@@ -392,6 +393,8 @@ export async function openProjectFile(file: File) {
   try {
     const project = parseProjectText(await file.text());
     const id = project.web?.projectID ?? newId();
+    autosaveController.cancel();
+    clearAnalysisCaches();
     get().replaceProject(project, { id, name: project.web?.name ?? file.name.replace(/\.(frzh|json)$/i, ''), savedJson: JSON.stringify(project) });
     get().setMedia(() => mediaPlaceholders(project));
     get().toast(t('Project opened. Import or relink its media files to see them.'), 'info');
@@ -419,19 +422,48 @@ export function projectJson(): string {
   return encodeProject(p);
 }
 
-export async function autosave() {
+function hasProjectContent(s: ReturnType<typeof get>): boolean {
+  return Boolean(s.projectName || clips(s.project).length || layers(s.project).length || s.project.cues.length || music(s.project).length);
+}
+
+async function persistCurrentProject(): Promise<boolean> {
   const s = get();
-  if (!s.projectName && clips(s.project).length === 0 && layers(s.project).length === 0 && s.project.cues.length === 0 && music(s.project).length === 0) return;
-  await db.setKv('lastProject', s.projectId);
-  await db.putProject({ id: s.projectId, name: s.projectName, json: projectJson(), updatedAt: Date.now(), savedAt: s.savedJson ? Date.now() : undefined });
+  const previouslySaved = Boolean(s.savedJson || s.lastSavedAt);
+  if (!hasProjectContent(s) && !previouslySaved) return false;
+  const snapshot = { project: s.project, projectId: s.projectId, projectName: s.projectName };
+  const json = encodeProject({
+    ...snapshot.project,
+    web: { ...snapshot.project.web, projectID: snapshot.projectId, name: snapshot.projectName || undefined },
+  });
+  s.setSaveState({ saveStatus: 'saving', saveError: null });
+  try {
+    const now = Date.now();
+    await db.setKv('lastProject', snapshot.projectId);
+    await db.putProject({ id: snapshot.projectId, name: snapshot.projectName, json, updatedAt: now, savedAt: now });
+    get().markSaved(snapshot, now);
+    return true;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (get().projectId === snapshot.projectId) {
+      get().setSaveState({ saveStatus: 'error', saveError: msg });
+    }
+    return false;
+  }
+}
+
+export const autosaveController = new AutosaveController({ persist: persistCurrentProject });
+
+export async function autosave(): Promise<boolean> {
+  return autosaveController.flush();
 }
 
 export async function loadStoredProject(id: string) {
   const record = await db.getProject(id);
   if (!record) return;
+  autosaveController.cancel();
   clearAnalysisCaches();
   const project = parseProjectText(record.json);
-  get().replaceProject(project, { id: record.id, name: record.name, savedJson: JSON.stringify(project) });
+  get().replaceProject(project, { id: record.id, name: record.name, savedJson: JSON.stringify(project), savedAt: record.savedAt ?? record.updatedAt });
   const stored = await db.mediaFor(id);
   const items: MediaItem[] = [];
   for (const r of stored) {
@@ -453,6 +485,7 @@ export async function loadStoredProject(id: string) {
 }
 
 export function newEmptyProject() {
+  autosaveController.cancel();
   clearAnalysisCaches();
   get().replaceProject(newProject(), { id: newId(), name: '' });
   get().setMedia(() => []);

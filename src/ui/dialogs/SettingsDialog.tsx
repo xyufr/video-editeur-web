@@ -6,7 +6,7 @@ import { capabilities, type Capabilities } from '../../engine/capabilities';
 import { clearOpfsExports } from '../../engine/sinks';
 import { LANGS, formatBytes, t } from '../../i18n';
 import { db, storageEstimate } from '../../state/db';
-import { THEMES, useEditor } from '../../state/store';
+import { THEMES, useEditor, type AutosaveIntervalMs } from '../../state/store';
 import { Modal, Row, Select, SliderField, Toggle } from '../primitives';
 import { perfMonitor } from '../../perf/monitor';
 import { perfStore } from '../../perf/store';
@@ -48,6 +48,21 @@ export function SettingsDialog() {
           <Row label={t('Renderer')} hint={t('Canvas 2D is slower and supports fewer effects; use it only if WebGL 2 misbehaves.')}>
             <Select value={prefs.compositor} onChange={(v) => setPrefs({ compositor: v })} options={[{ value: 'auto', label: t('WebGL 2 (recommended)') }, { value: 'canvas2d', label: 'Canvas 2D' }]} />
           </Row>
+          <Row label={t('Auto-save')} hint={t('Automatically save edits in this browser\'s local storage.')}>
+            <Toggle label={t('Enable auto-save')} checked={prefs.autosave} testId="settings-autosave" onChange={(v) => setPrefs({ autosave: v })} />
+          </Row>
+          {prefs.autosave && (
+            <Row label={t('Auto-save delay')}>
+              <Select<string> value={String(prefs.autosaveIntervalMs)} testId="settings-autosave-interval"
+                onChange={(v) => setPrefs({ autosaveIntervalMs: Number(v) as AutosaveIntervalMs })}
+                options={[
+                  { value: '1500', label: t('1.5 s (instant)') },
+                  { value: '5000', label: t('5 s') },
+                  { value: '15000', label: t('15 s') },
+                  { value: '30000', label: t('30 s') },
+                ]} />
+            </Row>
+          )}
         </>}
         {tab === 'storage' && storage && <div className="flex flex-col gap-2 text-[13px]" data-testid="storage-panel">
           <p>{t('This site uses {0} of {1} available to it in this browser.', formatBytes(storage.usage), formatBytes(storage.quota))}</p>

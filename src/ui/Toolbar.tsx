@@ -1,7 +1,7 @@
 // Top toolbar with menus. Every command is also reachable from a menu item (and many from shortcuts).
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Download, Redo2, Scissors, Trash2, Undo2, Languages, Sparkles, Film, Plus, Magnet, Copy } from 'lucide-react';
-import type { ReactNode } from 'react';
+import { Check, Copy, Download, Film, Languages, Loader2, Magnet, Pencil, Plus, Redo2, Scissors, Sparkles, Trash2, Undo2 } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { t } from '../i18n';
 import { addSubtitle, deleteSelection, duplicateSelection, newEmptyProject, projectJson, splitAtPlayhead, subtitleExport, importSubtitleFile, autosave } from '../state/actions';
 import { isDirty, useEditor } from '../state/store';
@@ -28,9 +28,15 @@ const mod = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator
 
 export async function saveProject() {
   const s = useEditor.getState();
-  s.markSaved();
-  await autosave();
-  s.toast(t('Project saved in this browser'), 'success');
+  const ok = await autosave();
+  if (ok) {
+    s.toast(t('Project saved in this browser'), 'success');
+  } else if (useEditor.getState().saveStatus === 'error') {
+    s.toast(t('Auto-save failed: {0}', useEditor.getState().saveError ?? ''), 'error');
+  } else {
+    s.markSaved();
+    s.toast(t('Project saved in this browser'), 'success');
+  }
 }
 
 export async function saveProjectFile() {
@@ -56,10 +62,68 @@ function pickSubtitleFile(language: 'fr' | 'zh' | 'en') {
   input.click();
 }
 
+function ProjectTitleInput({ value, onChange }: { value: string; onChange: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => { if (!editing) setDraft(value); }, [value, editing]);
+  useEffect(() => {
+    if (editing && inputRef.current) {
+      inputRef.current.focus();
+      inputRef.current.select();
+    }
+  }, [editing]);
+
+  const commit = () => {
+    const trimmed = draft.trim();
+    if (trimmed !== value) onChange(trimmed);
+    setEditing(false);
+  };
+
+  if (editing) {
+    return (
+      <input
+        ref={inputRef}
+        type="text"
+        value={draft}
+        placeholder={t('Untitled project')}
+        aria-label={t('Project name')}
+        data-testid="project-title-input"
+        className="field h-7 w-48 max-w-full px-2 text-center text-[12px] text-ink"
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') { e.preventDefault(); commit(); }
+          else if (e.key === 'Escape') { e.preventDefault(); setDraft(value); setEditing(false); }
+        }}
+      />
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => { setDraft(value); setEditing(true); }}
+      title={t('Click to rename project')}
+      className="group inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[12px] text-ink/90 transition-colors hover:bg-panel2 hover:text-ink"
+    >
+      <span className="truncate" data-testid="project-title">{value || t('Untitled project')}</span>
+      <Pencil size={11} aria-hidden="true" className="shrink-0 text-muted opacity-50 transition-opacity group-hover:opacity-100" />
+    </button>
+  );
+}
+
 export function Toolbar() {
-  const view = useEditor(useShallow((x) => ({ project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs, projectName: x.projectName, savedProject: x.savedProject })));
+  const view = useEditor(useShallow((x) => ({
+    project: x.project, past: x.past, future: x.future, selection: x.selection, prefs: x.prefs,
+    projectName: x.projectName, savedProject: x.savedProject, savedProjectName: x.savedProjectName,
+    saveStatus: x.saveStatus, lastSavedAt: x.lastSavedAt, saveError: x.saveError,
+  })));
   const s = { ...useEditor.getState(), ...view, get playhead() { return currentPlayheadMs(); } };
   const dirty = isDirty(s);
+  const savedTime = s.lastSavedAt ? new Date(s.lastSavedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const exportSubs = (format: 'srt' | 'vtt', lang: 'fr' | 'zh' | 'en', second?: 'fr' | 'zh' | 'en') => {
     const { name, text } = subtitleExport(format, lang, second);
     downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), name);
@@ -123,8 +187,24 @@ export function Toolbar() {
       </MenuButton>
       <button className="rounded-md px-2 py-1 text-[13px] hover:bg-panel2" title={t('Settings, storage and privacy')} onClick={() => s.setDialog('settings')} data-testid="settings">{t('Settings')}</button>
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-2 text-[12px] text-muted">
-        <span className="truncate" data-testid="project-title">{s.projectName || t('Untitled project')}</span>
-        {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-warn" title={t('Unsaved changes')} data-testid="dirty-indicator" />}
+        <ProjectTitleInput value={s.projectName} onChange={s.setProjectName} />
+        {s.saveStatus === 'saving' ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted" data-testid="save-status">
+            <Loader2 size={11} className="animate-spin" />{t('Saving…')}
+          </span>
+        ) : s.saveStatus === 'error' ? (
+          <button type="button" onClick={() => void saveProject()} className="inline-flex shrink-0 items-center gap-1 text-[11px] text-danger hover:underline"
+            title={s.saveError ?? t('Save failed')} data-testid="save-status">{t('Save failed · Retry')}</button>
+        ) : dirty ? (
+          <button type="button" onClick={() => void saveProject()} className="inline-flex shrink-0 items-center gap-1 text-[11px] text-warn hover:underline"
+            title={t('Unsaved changes')} data-testid="save-status">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-warn" data-testid="dirty-indicator" />{t('Unsaved')}
+          </button>
+        ) : s.saveStatus === 'saved' && savedTime ? (
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted/80" title={t('All changes saved in this browser')} data-testid="save-status">
+            <Check size={11} className="text-accent" />{s.prefs.autosave ? t('Auto-saved {0}', savedTime) : t('Saved {0}', savedTime)}
+          </span>
+        ) : null}
       </div>
       <button className="btn btn-primary ml-1" onClick={() => s.setDialog('export')} data-testid="export-open" disabled={s.project.duration <= 0}><Download size={15} />{t('Export')}</button>
     </header>

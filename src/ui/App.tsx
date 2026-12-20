@@ -5,7 +5,7 @@ import * as Tooltip from '@radix-ui/react-tooltip';
 import { PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { setLanguage, t } from '../i18n';
-import { autosave, importFiles, loadStoredProject } from '../state/actions';
+import { autosaveController, importFiles, loadStoredProject } from '../state/actions';
 import { db } from '../state/db';
 import { isDirty, useEditor } from '../state/store';
 import { useDialogTriggers } from './dialogs/dialogTriggers';
@@ -113,24 +113,50 @@ export function App() {
     })();
   }, []);
 
-  // Autosave every few seconds after changes (to this browser's IndexedDB).
+  // Autosave with debounce + max-wait guarantee (to this browser's IndexedDB).
   const revision = useEditor((s) => s.revision);
   useEffect(() => {
     if (!booted) return;
-    const id = setTimeout(() => { void autosave().then(() => db.setKv('lastProject', useEditor.getState().projectId)).catch(() => undefined); }, 1500);
-    return () => clearTimeout(id);
-  }, [revision, booted]);
+    if (!prefs.autosave) {
+      autosaveController.cancel();
+      return;
+    }
+    if (isDirty(useEditor.getState())) {
+      autosaveController.schedule(prefs.autosaveIntervalMs);
+    }
+  }, [revision, booted, prefs.autosave, prefs.autosaveIntervalMs]);
 
   useEffect(() => {
+    const flushIfNeeded = () => {
+      const s = useEditor.getState();
+      if (s.prefs.autosave && isDirty(s)) void autosaveController.flush();
+    };
     const key = (e: KeyboardEvent) => handleShortcut(e);
-    const unload = (e: BeforeUnloadEvent) => { if (isDirty(useEditor.getState())) { void autosave(); e.preventDefault(); } };
+    const onVisibility = () => { if (document.hidden) flushIfNeeded(); };
+    const onPageHide = () => flushIfNeeded();
+    const unload = (e: BeforeUnloadEvent) => {
+      const s = useEditor.getState();
+      if (isDirty(s) || s.saveStatus === 'saving' || s.saveStatus === 'error') {
+        if (s.prefs.autosave) void autosaveController.flush();
+        e.preventDefault();
+      }
+    };
     const drop = (e: DragEvent) => { if (e.dataTransfer?.files.length && !e.defaultPrevented) { e.preventDefault(); void importFiles([...e.dataTransfer.files]); } };
     const over = (e: DragEvent) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); };
     window.addEventListener('keydown', key);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', unload);
     window.addEventListener('drop', drop);
     window.addEventListener('dragover', over);
-    return () => { window.removeEventListener('keydown', key); window.removeEventListener('beforeunload', unload); window.removeEventListener('drop', drop); window.removeEventListener('dragover', over); };
+    return () => {
+      window.removeEventListener('keydown', key);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', unload);
+      window.removeEventListener('drop', drop);
+      window.removeEventListener('dragover', over);
+    };
   }, []);
 
   const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
