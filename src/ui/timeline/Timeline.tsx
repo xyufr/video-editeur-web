@@ -442,7 +442,7 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
               <IconButton label={row.hidden ? t('Show') : t('Hide')} onClick={() => apply((p) => ({ ...p, hideVideoTrack: !row.hidden || undefined }))}>{row.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</IconButton>
               <IconButton label={row.muted ? t('Unmute') : t('Mute')} onClick={() => apply((p) => ({ ...p, muteVideoAudio: !row.muted || undefined }))}>{row.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => ({ ...p, lockVideoTrack: !row.locked || undefined }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
-              {deleteButton(row, (p) => replacingClips(p, []))}
+              {deleteButton(row, (p) => { const next = replacingClips(p, []); return { ...next, web: { ...next.web, hideEmptyMainTrack: true } }; })}
             </>}
             {row.kind === 'layer' && <>
               <IconButton label={t('Move track up')} onClick={() => apply((p) => movingLayerTrack(p, row.trackId, true))}><ChevronUp size={14} /></IconButton>
@@ -455,7 +455,7 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
             {row.kind === 'music' && row.lane === 0 && <>
               <IconButton label={row.muted ? t('Unmute') : t('Mute')} onClick={() => apply((p) => ({ ...p, web: { ...p.web, mutedMusic: !row.muted || undefined } }))}>{row.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => ({ ...p, web: { ...p.web, lockedMusic: !row.locked || undefined } }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
-              {deleteButton(row, (p) => replacingMusic(p, []))}
+              {deleteButton(row, (p) => { const next = replacingMusic(p, []); return { ...next, web: { ...next.web, hideEmptyMusicTrack: true } }; })}
             </>}
           </div>
         );

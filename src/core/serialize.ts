@@ -232,6 +232,7 @@ function web(v: unknown): WebProjectInfo | undefined {
     projectID: optStr(o, 'projectID', 'web'), name: optStr(o, 'name', 'web'), frameRate: fr, canvasSize: cs,
     inPoint: optInt(o, 'inPoint', 'web'), outPoint: optInt(o, 'outPoint', 'web'),
     mutedMusic: optBool(o, 'mutedMusic', 'web'), lockedMusic: optBool(o, 'lockedMusic', 'web'),
+    hideEmptyMainTrack: optBool(o, 'hideEmptyMainTrack', 'web'), hideEmptyMusicTrack: optBool(o, 'hideEmptyMusicTrack', 'web'),
   });
 }
 

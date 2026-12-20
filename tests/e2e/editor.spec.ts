@@ -309,16 +309,45 @@ test('delete a timeline track: asks first, cancel keeps it, undo restores it, lo
   await page.getByTestId('track-delete-m:0').click();
   await page.getByTestId('confirm-ok').click();
   expect((await state(page)).project.backgroundMusic ?? []).toEqual([]);
+  // The track itself goes away, not only its clips.
+  await expect(page.getByTestId('track-m:0')).toHaveCount(0);
   await page.getByTestId('track-l:zh').getByRole('button', { name: 'Unlock', exact: true }).click();
   await page.getByTestId('track-delete-main').click();
   await expect(page.getByTestId('confirm-items').locator('li')).toHaveText(['1 video clips', /^\d+ subtitles$/]);
   await page.getByTestId('confirm-ok').click();
   s = await state(page);
   expect(s.project.videoClips ?? []).toEqual([]);
+  await expect(page.getByTestId('track-main')).toHaveCount(0);
   await page.keyboard.press('ControlOrMeta+z');
   s = await state(page);
   expect(s.project.videoClips?.length).toBe(1);
   expect(s.project.cues.filter((c) => c.language === 'zh').length).toBe(zh);
+  await expect(page.getByTestId('track-main')).toHaveCount(1);
+});
+
+test('delete an empty music or main video track: the row goes away and comes back with new clips', async ({ page }) => {
+  await openApp(page);
+  // Empty project: both fixed rows are shown, with nothing on them.
+  await expect(page.getByTestId('track-m:0')).toHaveCount(1);
+  await page.getByTestId('track-delete-m:0').click();
+  await expect(page.getByTestId('confirm-items')).toHaveCount(0);
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('track-m:0')).toHaveCount(0);
+  await page.getByTestId('track-delete-main').click();
+  await page.getByTestId('confirm-ok').click();
+  await expect(page.getByTestId('track-main')).toHaveCount(0);
+  // Undo brings the music row back; redo removes it again.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('track-main')).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('track-m:0')).toHaveCount(1);
+  await page.keyboard.press('ControlOrMeta+Shift+z');
+  await expect(page.getByTestId('track-m:0')).toHaveCount(0);
+  // Adding video and music shows the rows again.
+  await importFiles(page, 'landscape.mp4', 'music-120bpm.m4a');
+  await expect(page.getByTestId('track-main')).toHaveCount(1);
+  await page.getByTestId('media-item').filter({ hasText: 'music-120bpm' }).dblclick();
+  await expect(page.getByTestId('track-m:0')).toHaveCount(1);
 });
 
 test('delete a saved project: in-app confirmation, cancel keeps it', async ({ page }) => {

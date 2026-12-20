@@ -55,9 +55,9 @@ export function buildRows(p: Project, labels: { main: string; music: string; lay
     const first = track[0];
     rows.push({ kind: 'layer', key: `v:${layerTrackId(first)}`, trackId: layerTrackId(first), label: labels.layer(lt.length - i + 1), height: LAYER_H, locked: layerLocked(first), hidden: first.hidden, muted: first.muted });
   });
-  rows.push({ kind: 'main', key: 'main', label: labels.main, height: MAIN_H, locked: isVideoLocked(p), hidden: p.hideVideoTrack ?? false, muted: p.muteVideoAudio ?? false });
+  if (clips(p).length || !p.web?.hideEmptyMainTrack) rows.push({ kind: 'main', key: 'main', label: labels.main, height: MAIN_H, locked: isVideoLocked(p), hidden: p.hideVideoTrack ?? false, muted: p.muteVideoAudio ?? false });
   const lanes = musicLanes(p);
-  const laneCount = Math.max(1, ...[...lanes.values()].map((l) => l + 1));
+  const laneCount = Math.max(music(p).length || !p.web?.hideEmptyMusicTrack ? 1 : 0, ...[...lanes.values()].map((l) => l + 1));
   for (let i = 0; i < laneCount; i++) rows.push({ kind: 'music', key: `m:${i}`, lane: i, label: `${labels.music}${laneCount > 1 ? ` ${i + 1}` : ''}`, height: MUSIC_H, locked: p.web?.lockedMusic ?? false, hidden: false, muted: p.web?.mutedMusic ?? false });
   return rows;
 }

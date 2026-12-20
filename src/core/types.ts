@@ -259,6 +259,9 @@ export interface WebProjectInfo {
   /** Hidden/muted/locked music lanes. */
   mutedMusic?: boolean;
   lockedMusic?: boolean;
+  /** The user deleted the (empty) main video or music track: hide its row until it has clips again. */
+  hideEmptyMainTrack?: boolean;
+  hideEmptyMusicTrack?: boolean;
   /** Track order for subtitle rows (display only). */
   subtitleRowOrder?: string[];
 }
