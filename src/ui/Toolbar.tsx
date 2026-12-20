@@ -1,8 +1,8 @@
 // Top toolbar with menus. Every command is also reachable from a menu item (and many from shortcuts).
 import * as Menu from '@radix-ui/react-dropdown-menu';
-import { Download, Redo2, Scissors, Trash2, Undo2, Languages, Sparkles, Settings, Film, Plus, Magnet, Copy } from 'lucide-react';
+import { Download, Redo2, Scissors, Trash2, Undo2, Languages, Sparkles, Film, Plus, Magnet, Copy } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { LANGS, t } from '../i18n';
+import { t } from '../i18n';
 import { addSubtitle, deleteSelection, duplicateSelection, newEmptyProject, projectJson, splitAtPlayhead, subtitleExport, importSubtitleFile, autosave } from '../state/actions';
 import { isDirty, useEditor } from '../state/store';
 import { useShallow } from 'zustand/react/shallow';
@@ -120,17 +120,11 @@ export function Toolbar() {
         <Item onSelect={() => s.setDialog('ai')} testId="menu-ai-open"><Sparkles size={14} />{t('Transcribe and translate (local)…')}</Item>
         <Item onSelect={() => openAiDialog('bilingual')} testId="menu-ai-bilingual"><Languages size={14} />{t('Generate bilingual subtitles…')}</Item>
       </MenuButton>
+      <button className="rounded-md px-2 py-1 text-[13px] hover:bg-panel2" title={t('Settings, storage and privacy')} onClick={() => s.setDialog('settings')} data-testid="settings">{t('Settings')}</button>
       <div className="flex min-w-0 flex-1 items-center justify-center gap-2 px-2 text-[12px] text-muted">
         <span className="truncate" data-testid="project-title">{s.projectName || t('Untitled project')}</span>
         {dirty && <span className="h-2 w-2 shrink-0 rounded-full bg-warn" title={t('Unsaved changes')} data-testid="dirty-indicator" />}
       </div>
-      <Menu.Root>
-        <Menu.Trigger asChild><button className="btn !px-2" aria-label={t('Interface language')} data-testid="lang-menu"><Languages size={15} />{LANGS.find((l) => l.id === s.prefs.lang)?.label}</button></Menu.Trigger>
-        <Menu.Portal><Menu.Content className="menu" align="end" sideOffset={4}>
-          {LANGS.map((l) => <Item key={l.id} onSelect={() => s.setPrefs({ lang: l.id })} testId={`lang-${l.id}`}>{l.label}</Item>)}
-        </Menu.Content></Menu.Portal>
-      </Menu.Root>
-      <IconButton label={t('Settings, storage and privacy')} onClick={() => s.setDialog('settings')} testId="settings"><Settings size={16} /></IconButton>
       <button className="btn btn-primary ml-1" onClick={() => s.setDialog('export')} data-testid="export-open" disabled={s.project.duration <= 0}><Download size={15} />{t('Export')}</button>
     </header>
   );

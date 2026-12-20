@@ -29,11 +29,10 @@ export const MEDIA_DRAG_TYPE = 'application/x-vew-media';
 const SUB_H = 30, LAYER_H = 52, MAIN_H = 68, MUSIC_H = 44, DROP_H = 40;
 const LANG_LABEL: Record<Language, string> = { fr: 'FR', zh: '中文', en: 'EN' };
 
+/** Subtitle language rows: only languages that have subtitles, so an empty project shows no FR / 中文 rows. */
 export function subtitleRowLanguages(p: Project): Language[] {
-  const removed = new Set(p.removedSubtitleLanguages ?? []);
-  const langs: Language[] = ['fr', 'zh'];
-  if (p.showEnglish || p.cues.some((c) => c.language === 'en' && !c.trackID)) langs.push('en');
-  return langs.filter((l) => !removed.has(l) || p.cues.some((c) => c.language === l && !c.trackID));
+  const langs: Language[] = ['fr', 'zh', 'en'];
+  return langs.filter((l) => p.cues.some((c) => c.language === l && !c.trackID));
 }
 
 /** Music items with their display lane (stored lane, bumped down when items would overlap). */
@@ -62,7 +61,7 @@ export function buildRows(p: Project, labels: { main: string; music: string; lay
   if (clips(p).length || !p.web?.hideEmptyMainTrack) rows.push({ kind: 'main', key: 'main', label: labels.main, height: MAIN_H, locked: isVideoLocked(p), hidden: p.hideVideoTrack ?? false, muted: p.muteVideoAudio ?? false });
   rows.push({ kind: 'drop', key: 'drop', label: '', height: DROP_H, locked: false, hidden: false });
   const lanes = musicLanes(p);
-  const laneCount = Math.max(music(p).length || !p.web?.hideEmptyMusicTrack ? 1 : 0, ...[...lanes.values()].map((l) => l + 1));
+  const laneCount = Math.max(music(p).length ? 1 : 0, ...[...lanes.values()].map((l) => l + 1));
   for (let i = 0; i < laneCount; i++) rows.push({ kind: 'music', key: `m:${i}`, lane: i, label: `${labels.music}${laneCount > 1 ? ` ${i + 1}` : ''}`, height: MUSIC_H, locked: p.web?.lockedMusic ?? false, hidden: false, muted: p.web?.mutedMusic ?? false });
   return rows;
 }
