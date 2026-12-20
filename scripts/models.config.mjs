@@ -45,21 +45,25 @@ export const MODELS = [
     id: 'small100-fr-zh-en',
     title: 'SMaLL-100 FR / ZH / EN',
     task: 'translation',
-    path: 'models/small100-fr-zh-en/v1',
-    version: 'v1',
+    // Release 2 (repaired "R2" weights, repetition guard in translator.mjs). The ZIP keeps the v1 directory and
+    // manifest version for drop-in use; this site serves it from a new versioned path so caches and stored v1
+    // copies can never mix with it (old v1 URLs are immutable-cached for a year).
+    path: 'models/small100-fr-zh-en/v2',
+    version: 'v2',
     zip: {
-      name: 'SMaLL100-Cloudflare-v1.zip',
+      name: 'SMaLL100-Cloudflare-v2.zip',
       env: 'SMALL100_ZIP',
-      bytes: 168323061,
-      sha256: 'edec8294404af667777058b73b1359659a775d808725544658125466c2904e4d',
+      bytes: 168188048,
+      sha256: '413401e552554e4a6889893f2ecb08eb2f59f4691cc1246e66fa4787f963177e',
+      root: 'models/small100-fr-zh-en/v1',
     },
-    manifestSha256: '03c1aa8d1a4b783e945560dd364755b3c1d08cc16a6ca4045ca5499008819e30',
-    totalBytes: 249556801,
+    manifestSha256: '8cd080b5d414264348630947707b375f2edf2bbee929bd0300f0d3aa4d0bf3db',
+    totalBytes: 249552530,
     weightChunks: { count: 19, match: () => true },
     vocabSize: 41700,
     manifestCheck: (m) => m.id === 'small100-fr-zh-en' && m.version === 'v1' && JSON.stringify([...m.languages].sort()) === JSON.stringify(['en', 'fr', 'zh']),
     supportFiles: [
-      'manifest.json', 'worker.mjs', 'translator.mjs', 'loader.mjs', 'index.html', 'README.txt',
+      'manifest.json', 'worker.mjs', 'translator.mjs', 'loader.mjs', 'client.mjs', 'index.html',
       'runtime/ort.wasm.min.mjs', 'runtime/ort-wasm-simd-threaded.mjs', 'runtime/ort-wasm-simd-threaded.wasm',
     ],
     runtimeFiles: ['manifest.json', 'translator.mjs', 'runtime/ort.wasm.min.mjs', 'runtime/ort-wasm-simd-threaded.mjs', 'runtime/ort-wasm-simd-threaded.wasm'],

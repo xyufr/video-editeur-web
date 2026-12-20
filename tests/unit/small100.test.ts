@@ -233,7 +233,7 @@ class MemoryStore implements ChunkStore {
   async clear() { this.files.clear(); this.record = null; }
 }
 
-const MODEL_DIR = join(import.meta.dirname, '../../public/models/small100-fr-zh-en/v1');
+const MODEL_DIR = join(import.meta.dirname, '../../public/models/small100-fr-zh-en/v2');
 const haveModel = existsSync(join(MODEL_DIR, 'manifest.json'));
 
 describe.skipIf(!haveModel)('Small100Manager (real chunks, fake network)', () => {
@@ -264,7 +264,7 @@ describe.skipIf(!haveModel)('Small100Manager (real chunks, fake network)', () =>
   it('downloads all 19 chunks with at most 3 in flight, verifies, and marks installed', async () => {
     const store = new MemoryStore();
     const { fetcher, stats } = server({ delayMs: 2 });
-    const m = new Small100Manager('http://site/models/small100-fr-zh-en/v1/', fetcher, deps(store));
+    const m = new Small100Manager('http://site/models/small100-fr-zh-en/v2/', fetcher, deps(store));
     const seen: number[] = [];
     m.subscribe((s) => seen.push(s.loaded));
     await m.download();
@@ -338,7 +338,7 @@ describe.skipIf(!haveModel)('Small100Manager (real chunks, fake network)', () =>
   it('rejects a manifest that does not match the pinned SHA-256', async () => {
     const real = read('manifest.json');
     const m: Small100Manifest = await parseManifest(new Uint8Array(real));
-    expect(m.totalBytes).toBe(249556801);
+    expect(m.totalBytes).toBe(249552530);
     const tampered = Buffer.from(real.toString('utf8').replace('"v1"', '"v1" '));
     await expect(parseManifest(new Uint8Array(tampered))).rejects.toThrow(/SHA-256/);
   });

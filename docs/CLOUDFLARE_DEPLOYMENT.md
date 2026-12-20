@@ -8,7 +8,7 @@
 * **Model URLs** (same origin; the source holds relative paths only):
   * catalog `/models/catalog.json`
   * Whisper `/models/whisper-small/webgpu-fp16/v1/{manifest.json, worker.mjs, index.html}`
-  * SMaLL-100 `/models/small100-fr-zh-en/v1/{manifest.json, worker.mjs, index.html}`
+  * SMaLL-100 `/models/small100-fr-zh-en/v2/{manifest.json, worker.mjs, index.html}`
 * **Caching** (`public/_headers`): versioned model directories get
   `public, max-age=31536000, immutable` (a new release uses a new `vN/` path). `catalog.json` is `no-cache`.
   `/models/*` gets `X-Robots-Tag: noindex`. Hashed `/assets/*` are immutable. HTML and `sw.js` are revalidated.

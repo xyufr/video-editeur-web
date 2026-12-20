@@ -56,6 +56,7 @@ async function translatePiece(provider: TranslationProvider, piece: string, sour
   raw.push(r.text);
   if (r.truncated) flags.add('truncated');
   if (r.unknown > 0) flags.add('unknown');
+  if (r.repeated) flags.add('repeated');
   return r.text;
 }
 

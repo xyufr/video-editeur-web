@@ -1,5 +1,7 @@
 # SMaLL-100: deployment (Cloudflare Workers Free, static assets)
 
+> **Release 2 (2026-12-20):** the site now serves `SMaLL100-Cloudflare-v2.zip` from `/models/small100-fr-zh-en/v2/`. This page describes release 1; see [SMALL100_TRANSLATION.md](SMALL100_TRANSLATION.md).
+
 ## Production
 
 | | |

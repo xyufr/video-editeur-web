@@ -155,9 +155,9 @@ async function checkCatalog(readText, log) {
       else if (c.manifestSha256 !== m.manifestSha256 || c.totalBytes !== m.totalBytes || c.path !== m.path) errors.push(`catalog: ${m.id} differs`);
     }
     const bundle = catalog.bundles?.find((b) => b.id === 'fr-zh-bilingual');
-    if (bundle?.totalBytes !== 739147284) errors.push(`catalog: bundle total ${bundle?.totalBytes} ≠ 739147284`);
+    if (bundle?.totalBytes !== 739143013) errors.push(`catalog: bundle total ${bundle?.totalBytes} ≠ 739143013`);
   } catch (e) { errors.push(`catalog.json: ${e.message}`); }
-  if (errors.length) errors.forEach((e) => log(`  ✗ ${e}`)); else log('  ✓ catalog.json lists both models and the 739147284-byte bundle');
+  if (errors.length) errors.forEach((e) => log(`  ✗ ${e}`)); else log('  ✓ catalog.json lists both models and the 739143013-byte bundle');
   return errors;
 }
 

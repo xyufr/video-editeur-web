@@ -4,6 +4,7 @@
 // verified (size + SHA-256) as the supplied loader does. One model instance serves every request; requests
 // run one at a time. The verified single-thread WASM configuration is kept (numThreads = 1, no proxy).
 import { chunkStore } from '../ai/models/store';
+import { adaptResult, type TranslatorResult } from '../ai/small100/result';
 import { sha256Hex, SMALL100_ID, SMALL100_VERSION, type Small100Manifest } from '../ai/small100/meta';
 
 export type Small100Request =
@@ -13,10 +14,10 @@ export type Small100Request =
 export type Small100Response =
   | { type: 'loading'; id: string; loaded: number; total: number }
   | { type: 'ready'; id: string; ms: number }
-  | { type: 'result'; id: string; text: string; unknown: number; truncated: boolean; ms: number }
+  | { type: 'result'; id: string; text: string; unknown: number; truncated: boolean; repeated: boolean; ms: number }
   | { type: 'error'; id: string; error: string; code?: 'not-installed' | 'corrupted'; parts?: string[] };
 
-interface Translator { translate(text: string, lang: string): Promise<{ text: string; unknown: number; truncated: boolean }> }
+interface Translator { translate(text: string, lang: string): Promise<TranslatorResult> }
 interface Ort { env: { wasm: { numThreads: number; proxy: boolean; wasmPaths: string } } }
 
 class CorruptedError extends Error { constructor(readonly parts: string[]) { super(`corrupted: ${parts.join(', ')}`); } }
@@ -82,8 +83,8 @@ self.onmessage = (e: MessageEvent<Small100Request>) => {
       const m = await model;
       if (r.type === 'init') { post({ type: 'ready', id: r.id, ms: loadMs }); return; }
       const started = performance.now();
-      const out = await m.translate(r.text, r.lang);
-      post({ type: 'result', id: r.id, text: out.text, unknown: out.unknown, truncated: out.truncated, ms: performance.now() - started });
+      const out = adaptResult(await m.translate(r.text, r.lang));
+      post({ type: 'result', id: r.id, ...out, ms: performance.now() - started });
     } catch (error) { fail(r.id, error); }
   });
 };

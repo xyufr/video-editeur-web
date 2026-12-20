@@ -1,5 +1,7 @@
 # SMaLL-100 FR / ZH / EN: integration
 
+> **Release 2 (2026-12-20):** the site now serves `SMaLL100-Cloudflare-v2.zip` from `/models/small100-fr-zh-en/v2/`. This page describes release 1; see [SMALL100_TRANSLATION.md](SMALL100_TRANSLATION.md).
+
 A custom compressed SMaLL-100 (knowledge distillation, French–Chinese–English fine-tuning, vocabulary pruned to
 41,700 pieces, INT8) gives **direct** translation in all six directions between French, Chinese and English,
 with no English pivot. It runs entirely in the browser with ONNX Runtime Web (WASM, single thread). It is not a

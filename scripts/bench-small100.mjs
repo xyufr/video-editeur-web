@@ -62,7 +62,7 @@ await page.getByTestId('small100-download').click();
 await page.getByTestId('small100-consent-accept').click();
 await page.waitForSelector('[data-testid="model-small100"][data-status="installed"]', { timeout: 30 * 60_000 });
 report.downloadAndVerifyMs = ms(t0);
-report.downloadBytes = 249556801;
+report.downloadBytes = 249552530;
 
 report.firstTranslationColdMs = (await testTranslate('Je suis arrivé à Paris hier.', 'zh')).ms;
 report.memoryLoadedMB = await memoryMB();

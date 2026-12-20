@@ -40,15 +40,15 @@
 /models/whisper-small/webgpu-fp16/v1/*
   Cache-Control: public, max-age=31536000, immutable
 
-/models/small100-fr-zh-en/v1/*
+/models/small100-fr-zh-en/v2/*
   Cache-Control: public, max-age=31536000, immutable
 
 # Standalone model test page: it ships with one inline module script, allowed by its hash only. The site-wide
 # CSP is detached for this one path and replaced by the same policy plus that hash (no 'unsafe-inline').
-/models/small100-fr-zh-en/v1/index.html
+/models/small100-fr-zh-en/v2/index.html
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N9eVNqTURiUAB8toBjhnNV/5MrzO2Z5XVeoNzXLzV6Y='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N3F6mZLCczPPXi8V6Nd8iFU1PQstVWswk8GFhsiF07g='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
 
-/models/small100-fr-zh-en/v1/
+/models/small100-fr-zh-en/v2/
   ! Content-Security-Policy
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N9eVNqTURiUAB8toBjhnNV/5MrzO2Z5XVeoNzXLzV6Y='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-N3F6mZLCczPPXi8V6Nd8iFU1PQstVWswk8GFhsiF07g='; worker-src 'self' blob:; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'

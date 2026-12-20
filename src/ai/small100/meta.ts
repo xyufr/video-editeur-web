@@ -7,14 +7,14 @@ import { SMALL100 } from '../models/registry';
 import { parseManifestFor, type ModelManifest } from '../models/types';
 
 export const SMALL100_ID = 'small100-fr-zh-en';
-export const SMALL100_VERSION = 'v1';
+export const SMALL100_VERSION = 'v2';
 export const SMALL100_TITLE = 'SMaLL-100 FR / ZH / EN';
 /** Directory of the current release, relative to the site root. A new release gets a new directory. */
 export const SMALL100_PATH = `/models/${SMALL100_ID}/${SMALL100_VERSION}/`;
 /** SHA-256 of the release's manifest.json: the manifest itself is verified before it is trusted. */
-export const SMALL100_MANIFEST_SHA256 = '03c1aa8d1a4b783e945560dd364755b3c1d08cc16a6ca4045ca5499008819e30';
+export const SMALL100_MANIFEST_SHA256 = '8cd080b5d414264348630947707b375f2edf2bbee929bd0300f0d3aa4d0bf3db';
 /** Total size of the model files (from the manifest; used only until the manifest has been read). */
-export const SMALL100_BYTES_HINT = 249556801;
+export const SMALL100_BYTES_HINT = 249552530;
 export const SMALL100_LANGS = ['fr', 'zh', 'en'] as const;
 export type Small100Lang = (typeof SMALL100_LANGS)[number];
 /** Limits of the supplied translator (input characters, input tokens incl. control tokens, generated tokens). */

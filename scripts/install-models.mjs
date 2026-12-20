@@ -45,13 +45,14 @@ async function installOne(spec, force) {
   // Safe extraction: every member must be a plain relative path; only the model directory is extracted.
   const members = execFileSync('unzip', ['-Z1', zip], { encoding: 'utf8', maxBuffer: 1 << 24 }).split('\n').filter(Boolean);
   for (const m of members) if (m.startsWith('/') || m.split('/').includes('..') || m.includes('\\')) throw new Error(`models: unsafe archive member ${m}`);
-  const prefix = `public/${spec.path}/`;
+  const zipRoot = spec.zip.root ?? spec.path; // directory inside the archive
+  const prefix = `public/${zipRoot}/`;
   if (!members.some((m) => m.startsWith(prefix))) throw new Error(`models: ${spec.zip.name} has no ${prefix}`);
   execFileSync('unzip', ['-tq', zip], { stdio: ['ignore', 'pipe', 'inherit'] });
   const tmp = mkdtempSync(join(tmpdir(), `${spec.id}-`));
   try {
     execFileSync('unzip', ['-q', '-o', zip, `${prefix}*`, '-d', tmp], { stdio: 'inherit' });
-    const extracted = join(tmp, 'public', spec.path);
+    const extracted = join(tmp, 'public', zipRoot);
     const { errors } = await verifyModel(spec, reader(extracted), quiet);
     if (errors.length) throw new Error(`models: extracted ${spec.id} fails verification: ${errors.join('; ')}`);
     rmSync(target, { recursive: true, force: true });

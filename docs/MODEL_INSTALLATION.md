@@ -7,9 +7,11 @@ The two supplied packages in `docs/model/` (git-ignored, never deployed as ZIPs)
 | Package | ZIP bytes | ZIP SHA-256 | Installed to | Model bytes | Chunks |
 |---|---|---|---|---|---|
 | Whisper-small-WebGPU-FP16-Cloudflare-v1.zip | 454 797 538 | `9cc0fe24…8e05` | `/models/whisper-small/webgpu-fp16/v1/` | 489 590 483 | 24 ONNX (+11 config files) |
-| SMaLL100-Cloudflare-v1.zip | (pinned in models.config.mjs) | (pinned) | `/models/small100-fr-zh-en/v1/` | 249 556 801 | 19 |
+| SMaLL100-Cloudflare-v2.zip | 168 188 048 | `413401e5…177e` | `/models/small100-fr-zh-en/v2/` (the archive's `…/v1/` directory) | 249 552 530 | 19 |
 
-Recommended bundle: **739 147 284 bytes** (739.1 MB / 704.9 MiB).
+Recommended bundle: **739 143 013 bytes** (739.1 MB / 704.9 MiB).
+
+SMaLL-100 release 2 replaces release 1 (`SMaLL100-Cloudflare-v1.zip`, 249 556 801 bytes). Its archive keeps the `v1` directory and manifest version for drop-in use. This site serves it from `v2/` instead, so the year-long immutable cache of the old URLs and the service worker's runtime cache can never mix v1 and v2 files. `models.config.mjs` maps the archive directory (`zip.root`) to the served path.
 
 ## Scripts
 

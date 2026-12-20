@@ -54,3 +54,16 @@ Locally (vite preview): unit tests 132/132; all E2E specs pass on the final buil
 
 `npx wrangler rollback 5d19810c-564c-47dc-b6cb-ea4442184266` (previous production; uses SMaLL-100 + Hugging Face legacy
 downloads).
+
+---
+
+# SMaLL-100 release 2 — 2026-12-20
+
+* Version **`754fc7ae-e016-4cef-868d-a3dd3af37ea4`** (build `d5cbef1c6523`). Previous: `b17fe686-7d55-4a4f-8199-da94792be758`.
+  Upload: 29 changed files.
+* ZIP `SMaLL100-Cloudflare-v2.zip` 168 188 048 bytes, SHA-256 `413401e552554e4a6889893f2ecb08eb2f59f4691cc1246e66fa4787f963177e`;
+  manifest `8cd080b5…3bf3db`; 19 chunks, 249 552 530 bytes, vocabulary 41 700 pieces. Served at `/models/small100-fr-zh-en/v2/`.
+* `verify:production`: PASSED (both models, catalog bundle 739 143 013 bytes). `/models/small100-fr-zh-en/v1/` is no longer served.
+* Local: unit tests 134/134 (incl. real-model regression and repetition cases), E2E 37/37 on the final build.
+* Production E2E: 18/18 (small100, bilingual, whisper, offline-privacy, ai).
+* Rollback: `npx wrangler rollback b17fe686-7d55-4a4f-8199-da94792be758` (release 1).

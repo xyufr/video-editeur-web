@@ -18,7 +18,7 @@ const REGRESSION: [string, 'zh' | 'fr' | 'en', string][] = [
   ['Où est la gare ?', 'en', 'Where is the station?'],
   ['我想喝一杯咖啡。', 'fr', 'Je veux boire un café.'],
   ['今天天气很好。', 'en', 'The weather is good today.'],
-  ['See you tomorrow!', 'fr', 'On te reverra demain !'],
+  ['See you tomorrow!', 'fr', 'Je te vois demain !'], // release 2 (v1: « On te reverra demain ! »)
   ['Please close the door.', 'zh', '请关门。'],
 ];
 
@@ -184,7 +184,7 @@ test('B: French subtitles translated directly to Chinese, linked, timed, editabl
 test('E: a corrupted chunk is detected and repaired alone; delete and reinstall', async () => {
   // Damage one stored chunk directly in OPFS (isolated test profile).
   await page.evaluate(async () => {
-    const dir = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle('small100-fr-zh-en')).getDirectoryHandle('v1');
+    const dir = await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle('small100-fr-zh-en')).getDirectoryHandle('v2');
     const h = await dir.getFileHandle('decoder.onnx.part002');
     const bytes = new Uint8Array(await (await h.getFile()).arrayBuffer());
     bytes[1234] ^= 0xff;
@@ -210,7 +210,7 @@ test('E: a corrupted chunk is detected and repaired alone; delete and reinstall'
   await page.getByTestId('small100-delete').click();
   await expect(card()).toHaveAttribute('data-status', 'not-installed');
   expect((await state(page)).project.cues.length).toBe(cues);
-  const left = await page.evaluate(async () => { try { await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle('small100-fr-zh-en').then((d) => d.getDirectoryHandle('v1')); return true; } catch { return false; } });
+  const left = await page.evaluate(async () => { try { await (await (await navigator.storage.getDirectory()).getDirectoryHandle('vew-models')).getDirectoryHandle('small100-fr-zh-en').then((d) => d.getDirectoryHandle('v2')); return true; } catch { return false; } });
   expect(left).toBe(false);
   // With SMaLL-100 explicitly chosen and not installed, translation is blocked (no silent switch to OPUS-MT).
   await page.getByTestId('ai-tab-translate').click();

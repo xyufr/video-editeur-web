@@ -17,6 +17,8 @@ export type ModelTask = 'speech-recognition' | 'translation';
 export interface ModelDescriptor {
   id: string;
   version: string;
+  /** The manifest's own "version" field when it differs from the release directory (default: version). */
+  manifestVersion?: string;
   title: string;
   task: ModelTask;
   /** Directory of the release, relative to the site root, with a trailing slash. */
@@ -52,7 +54,7 @@ export async function parseManifestFor<M extends ModelManifest = ModelManifest>(
   const sum = await sha256Hex(bytes as Uint8Array<ArrayBuffer>);
   if (sum !== d.manifestSha256) throw new Error(`manifest.json SHA-256 mismatch (${sum.slice(0, 12)}…)`);
   const m = JSON.parse(new TextDecoder().decode(bytes)) as M;
-  if (m.id !== d.id || m.version !== d.version || !m.files || !Number.isFinite(m.totalBytes) || !d.check(m)) throw new Error('Unexpected manifest.json');
+  if (m.id !== d.id || m.version !== (d.manifestVersion ?? d.version) || !m.files || !Number.isFinite(m.totalBytes) || !d.check(m)) throw new Error('Unexpected manifest.json');
   for (const p of allParts(m)) if (!SAFE_PATH.test(p.path) || p.path.includes('..')) throw new Error(`Unexpected file name ${p.path}`);
   return m;
 }

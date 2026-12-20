@@ -160,6 +160,32 @@ describe('ModelManager (Whisper-style package, fake network)', () => {
     expect(store.files.has('unrelated')).toBe(true);
   });
 
+  it('upgrades from an older release: offers the update, installs beside it, removes the old one only once verified', async () => {
+    const pkg = makePackage('test-asr', 'v2');
+    const stores = new Map<string, MemoryStore>([['v1', new MemoryStore()]]);
+    const old = stores.get('v1')!;
+    old.files.set('old.part000', new Uint8Array(10));
+    old.record = { installed: true } as unknown as InstallRecord;
+    const multi: StorageDeps = {
+      store: async (v) => { if (!stores.has(v)) stores.set(v, new MemoryStore()); return stores.get(v)!; },
+      purge: async (v) => { stores.delete(v); },
+      versions: async () => [...stores.entries()].filter(([, st]) => st.record || st.files.size).map(([v]) => v),
+    };
+    // A failed download leaves the old release in place.
+    const broken = makePackage('test-asr', 'v2');
+    broken.blobs.delete('onnx/encoder_model_fp16.onnx.part002');
+    const m0 = new ModelManager(broken.d, `http://site${broken.d.path}`, server(broken).fetcher, multi);
+    expect((await m0.refresh()).status).toBe('update-available');
+    await expect(m0.download()).rejects.toThrow();
+    expect(stores.has('v1')).toBe(true);
+    // A complete, verified download replaces it.
+    const m = new ModelManager(pkg.d, `http://site${pkg.d.path}`, server(pkg).fetcher, multi);
+    await m.download();
+    expect(m.state.status).toBe('installed');
+    expect(stores.has('v1')).toBe(false);
+    expect(stores.get('v2')?.record?.installed).toBe(true);
+  });
+
   it('deletes a model completely', async () => {
     const pkg = makePackage();
     const store = new MemoryStore();
@@ -174,8 +200,8 @@ describe('ModelManager (Whisper-style package, fake network)', () => {
 
 describe('registry against the installed packages', () => {
   const dir = join(import.meta.dirname, '../../public/models');
-  it('recommended bundle is 739 147 284 bytes', () => {
-    expect(RECOMMENDED_BYTES).toBe(739147284);
+  it('recommended bundle is 739 143 013 bytes', () => {
+    expect(RECOMMENDED_BYTES).toBe(739143013);
   });
   for (const d of [WHISPER_SMALL, SMALL100]) {
     const file = join(dir, d.path.replace('/models/', ''), 'manifest.json');

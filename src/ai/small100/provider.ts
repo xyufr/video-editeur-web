@@ -7,7 +7,7 @@ import type { Small100Request, Small100Response } from '../../workers/small100.w
 import { small100Manager } from './download';
 import { isSmall100Lang, small100Base, SMALL100_ID } from './meta';
 
-export interface TranslationResult { id: string; text: string; unknown: number; truncated: boolean; ms: number }
+export interface TranslationResult { id: string; text: string; unknown: number; truncated: boolean; ms: number; /** the model looped and its output was dropped or repaired */ repeated?: boolean }
 
 export interface TranslationProvider {
   readonly id: string;
@@ -157,7 +157,7 @@ export class Small100Provider implements TranslationProvider {
     const id = `t-${++this.seq}`;
     const r = await this.enqueue({ type: 'translate', id, base: this.opts.base, text, lang: target }, signal);
     if (r.type !== 'result') throw new ProviderError('Unexpected worker response', 'failed');
-    return { id, text: r.text, unknown: r.unknown, truncated: r.truncated, ms: r.ms };
+    return { id, text: r.text, unknown: r.unknown, truncated: r.truncated, repeated: r.repeated, ms: r.ms };
   }
 
   /** Cancels everything queued, terminates the worker and frees its memory (the stored model stays). */

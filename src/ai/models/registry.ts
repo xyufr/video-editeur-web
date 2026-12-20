@@ -21,12 +21,15 @@ export const WHISPER_SMALL: ModelDescriptor = {
 
 export const SMALL100: ModelDescriptor = {
   id: 'small100-fr-zh-en',
-  version: 'v1',
+  // Release 2 (SMaLL100-Cloudflare-v2.zip): new weights and translator, served from its own directory; the
+  // package's manifest still says "v1".
+  version: 'v2',
+  manifestVersion: 'v1',
   title: 'SMaLL-100 FR / ZH / EN',
   task: 'translation',
-  path: '/models/small100-fr-zh-en/v1/',
-  manifestSha256: '03c1aa8d1a4b783e945560dd364755b3c1d08cc16a6ca4045ca5499008819e30',
-  bytesHint: 249556801,
+  path: '/models/small100-fr-zh-en/v2/',
+  manifestSha256: '8cd080b5d414264348630947707b375f2edf2bbee929bd0300f0d3aa4d0bf3db',
+  bytesHint: 249552530,
   partsHint: 19,
   weightChunks: 19,
   runtimeFiles: ['manifest.json', 'translator.mjs', 'runtime/ort.wasm.min.mjs', 'runtime/ort-wasm-simd-threaded.mjs', 'runtime/ort-wasm-simd-threaded.wasm'],
