@@ -264,3 +264,54 @@ test('memory cleanup: decoders are released when clips and projects go away', as
   await expect.poll(async () => (await stats()).openInputs, { timeout: 10_000 }).toBe(0);
   test.info().annotations.push({ type: 'heap', description: `usedJSHeapSize before cleanup ${heap0}` });
 });
+
+test('delete a timeline track: asks first, cancel keeps it, undo restores it, locked tracks cannot be deleted', async ({ page }) => {
+  await openApp(page);
+  await importFiles(page, 'landscape.mp4', 'music-120bpm.m4a');
+  await page.getByTestId('file-input').setInputFiles([fixture('french.srt'), fixture('chinese.srt')]);
+  await expect.poll(async () => (await state(page)).project.cues.filter((c) => c.language === 'zh').length).toBeGreaterThan(0);
+  if (!((await state(page)).project.backgroundMusic ?? []).length) await page.locator('[data-testid="media-item"][data-name="music-120bpm.m4a"]').dblclick();
+  let s = await state(page);
+  const fr = s.project.cues.filter((c) => c.language === 'fr' && !c.trackID).length;
+  expect(fr).toBeGreaterThan(0);
+  const messages: string[] = [];
+
+  // Cancel: nothing changes.
+  page.once('dialog', (d) => { messages.push(d.message()); void d.dismiss(); });
+  await page.getByTestId('track-delete-l:fr').click();
+  expect(messages[0]).toContain(`${fr} subtitles`);
+  expect((await state(page)).project.cues.filter((c) => c.language === 'fr').length).toBe(fr);
+
+  // Confirm: the French row and its subtitles are gone; Chinese is untouched.
+  const zh = s.project.cues.filter((c) => c.language === 'zh').length;
+  page.once('dialog', (d) => void d.accept());
+  await page.getByTestId('track-delete-l:fr').click();
+  await expect(page.getByTestId('track-l:fr')).toHaveCount(0);
+  s = await state(page);
+  expect(s.project.cues.filter((c) => c.language === 'fr').length).toBe(0);
+  expect(s.project.cues.filter((c) => c.language === 'zh').length).toBe(zh);
+
+  // Undo brings it back.
+  await page.keyboard.press('ControlOrMeta+z');
+  await expect(page.getByTestId('track-l:fr')).toBeVisible();
+  expect((await state(page)).project.cues.filter((c) => c.language === 'fr').length).toBe(fr);
+
+  // A locked track cannot be deleted.
+  await page.getByTestId('track-l:zh').getByRole('button', { name: 'Lock', exact: true }).click();
+  await expect(page.getByTestId('track-delete-l:zh')).toBeDisabled();
+
+  // Music, then the main video track: the message names what goes with it (subtitles sit on the video's time).
+  page.once('dialog', (d) => void d.accept());
+  await page.getByTestId('track-delete-m:0').click();
+  expect((await state(page)).project.backgroundMusic ?? []).toEqual([]);
+  await page.getByTestId('track-l:zh').getByRole('button', { name: 'Unlock', exact: true }).click();
+  page.once('dialog', (d) => { messages.push(d.message()); void d.accept(); });
+  await page.getByTestId('track-delete-main').click();
+  expect(messages.at(-1)).toMatch(/1 video clips and \d+ subtitles/);
+  s = await state(page);
+  expect(s.project.videoClips ?? []).toEqual([]);
+  await page.keyboard.press('ControlOrMeta+z');
+  s = await state(page);
+  expect(s.project.videoClips?.length).toBe(1);
+  expect(s.project.cues.filter((c) => c.language === 'zh').length).toBe(zh);
+});

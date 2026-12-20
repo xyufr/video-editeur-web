@@ -4,9 +4,11 @@ import * as ContextMenu from '@radix-ui/react-context-menu';
 import { Eye, EyeOff, Lock, LockOpen, Volume2, VolumeX, Trash2, ChevronUp, ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { displaySourceTime } from '../../core/clipSpeed';
+import { replacingClips } from '../../core/editing';
 import { movingLayerTrack, removingLayerTrack, settingLayerTrackFlags } from '../../core/layers';
-import { setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
-import { t, formatTime } from '../../i18n';
+import { replacingMusic } from '../../core/music';
+import { clips, layers, music, removingSubtitleLanguage, setLanguageLocked, setLanguageVisible, tracks } from '../../core/project';
+import { t, formatTime, language } from '../../i18n';
 import { latestWaveform, thumbnails, waveformFor, PEAKS } from '../../media/analysis';
 import { deleteSelection, duplicateSelection, splitAtPlayhead, addSubtitle, mergeCues } from '../../state/actions';
 import { mediaForPath, useEditor, type MediaItem } from '../../state/store';
@@ -15,7 +17,7 @@ import { IconButton } from '../primitives';
 import { buildRows, dragPreview, rowItems, snapPoints, RULER_H, type DragMode, type Item, type Row } from './model';
 import type { Project } from '../../core/types';
 
-const HEADER_W = 168;
+const HEADER_W = 196;
 const COLORS = { track: '#5b6b88', clip: '#1d6f67', layer: '#5a4ba8', image: '#7a5b2a' };
 
 /** Theme colours for the canvas, read from the CSS variables index.css sets for the current theme. */
@@ -392,6 +394,28 @@ export function Timeline() {
 
 function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: number[]; scrollY: number; height: number }) {
   const apply = useEditor((s) => s.apply);
+  /** Every track deletion asks first and can be undone. */
+  // The message lists everything the deletion removes, computed on a copy first (subtitles sit on the video's
+  // time, so deleting the main track also removes the subtitles over it, as deleting its clips one by one does).
+  const deleteTrack = (row: Row, fn: (p: Project) => Project) => {
+    const p = useEditor.getState().project;
+    let next: Project;
+    try { next = fn(p); } catch (e) { useEditor.getState().toast((e as Error).message, 'error'); return; }
+    const parts = [
+      [clips(p).length - clips(next).length, '{0} video clips'],
+      [layers(p).length - layers(next).length, '{0} overlay clips'],
+      [p.cues.length - next.cues.length, '{0} subtitles'],
+      [music(p).length - music(next).length, '{0} music clips'],
+    ].filter(([n]) => (n as number) > 0).map(([n, key]) => t(key as string, n as number));
+    const message = parts.length
+      ? t('Delete the track "{0}"? This removes {1}. You can undo this with Ctrl/Cmd+Z.', row.label, new Intl.ListFormat(language() === 'zh' ? 'zh-CN' : language(), { type: 'conjunction' }).format(parts))
+      : t('Delete the track "{0}"? You can undo this with Ctrl/Cmd+Z.', row.label);
+    if (window.confirm(message)) apply(fn, { select: { kind: 'none', ids: [] } });
+  };
+  const deleteButton = (row: Row, fn: (p: Project) => Project) => (
+    <IconButton label={row.locked ? t('Unlock the track to delete it') : t('Delete track')} disabled={row.locked} testId={`track-delete-${row.key}`}
+      onClick={() => deleteTrack(row, fn)}><Trash2 size={14} /></IconButton>
+  );
   return (
     <div className="relative shrink-0 overflow-hidden border-r border-grid bg-panel" style={{ width: HEADER_W, height: '100%' }}>
       <div className="absolute left-0 right-0 top-0 flex items-center border-b border-grid px-2 text-[11px] text-muted" style={{ height: RULER_H }}>{t('Tracks')}</div>
@@ -404,16 +428,18 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
             {row.kind === 'sub' && !row.trackID && <>
               <IconButton label={row.hidden ? t('Show') : t('Hide')} onClick={() => apply((p) => setLanguageVisible(p, row.hidden, row.language))}>{row.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => setLanguageLocked(p, !row.locked, row.language))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
+              {deleteButton(row, (p) => removingSubtitleLanguage(p, row.language))}
             </>}
             {row.kind === 'sub' && row.trackID && <>
               <IconButton label={row.hidden ? t('Show') : t('Hide')} onClick={() => apply((p) => ({ ...p, textTracks: tracks(p).map((x) => (x.id === row.trackID ? { ...x, hidden: !row.hidden || undefined } : x)) }))}>{row.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => ({ ...p, textTracks: tracks(p).map((x) => (x.id === row.trackID ? { ...x, locked: !row.locked || undefined } : x)) }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
-              <IconButton label={t('Delete track')} onClick={() => apply((p) => ({ ...p, textTracks: tracks(p).filter((x) => x.id !== row.trackID), cues: p.cues.filter((c) => c.trackID !== row.trackID) }))}><Trash2 size={14} /></IconButton>
+              {deleteButton(row, (p) => ({ ...p, textTracks: tracks(p).filter((x) => x.id !== row.trackID), cues: p.cues.filter((c) => c.trackID !== row.trackID) }))}
             </>}
             {row.kind === 'main' && <>
               <IconButton label={row.hidden ? t('Show') : t('Hide')} onClick={() => apply((p) => ({ ...p, hideVideoTrack: !row.hidden || undefined }))}>{row.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</IconButton>
               <IconButton label={row.muted ? t('Unmute') : t('Mute')} onClick={() => apply((p) => ({ ...p, muteVideoAudio: !row.muted || undefined }))}>{row.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => ({ ...p, lockVideoTrack: !row.locked || undefined }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
+              {deleteButton(row, (p) => replacingClips(p, []))}
             </>}
             {row.kind === 'layer' && <>
               <IconButton label={t('Move track up')} onClick={() => apply((p) => movingLayerTrack(p, row.trackId, true))}><ChevronUp size={14} /></IconButton>
@@ -421,11 +447,12 @@ function TrackHeaders({ rows, tops, scrollY, height }: { rows: Row[]; tops: numb
               <IconButton label={row.hidden ? t('Show') : t('Hide')} onClick={() => apply((p) => settingLayerTrackFlags(p, row.trackId, { hidden: !row.hidden }))}>{row.hidden ? <EyeOff size={14} /> : <Eye size={14} />}</IconButton>
               <IconButton label={row.muted ? t('Unmute') : t('Mute')} onClick={() => apply((p) => settingLayerTrackFlags(p, row.trackId, { muted: !row.muted }))}>{row.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => settingLayerTrackFlags(p, row.trackId, { locked: !row.locked }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
-              <IconButton label={t('Delete track')} onClick={() => apply((p) => removingLayerTrack(p, row.trackId))}><Trash2 size={14} /></IconButton>
+              {deleteButton(row, (p) => removingLayerTrack(p, row.trackId))}
             </>}
             {row.kind === 'music' && row.lane === 0 && <>
               <IconButton label={row.muted ? t('Unmute') : t('Mute')} onClick={() => apply((p) => ({ ...p, web: { ...p.web, mutedMusic: !row.muted || undefined } }))}>{row.muted ? <VolumeX size={14} /> : <Volume2 size={14} />}</IconButton>
               <IconButton label={row.locked ? t('Unlock') : t('Lock')} onClick={() => apply((p) => ({ ...p, web: { ...p.web, lockedMusic: !row.locked || undefined } }))}>{row.locked ? <Lock size={14} /> : <LockOpen size={14} />}</IconButton>
+              {deleteButton(row, (p) => replacingMusic(p, []))}
             </>}
           </div>
         );
