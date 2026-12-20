@@ -19,8 +19,8 @@ export function IconButton({ label, shortcut, onClick, children, disabled, activ
 }) {
   return (
     <Tip label={<span className="flex items-center gap-2">{label}{shortcut && <span className="kbd">{shortcut}</span>}</span>}>
-      <button type="button" aria-label={label} data-testid={testId} disabled={disabled} onClick={onClick}
-        className={`inline-flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-ink hover:bg-panel2 disabled:opacity-40 disabled:hover:bg-transparent ${active ? 'bg-accent-fill/60 text-white' : ''} ${className}`}>
+      <button type="button" aria-label={label} data-testid={testId} disabled={disabled} onClick={onClick} aria-pressed={active}
+        className={`inline-flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 hover:bg-panel2 disabled:opacity-40 disabled:hover:bg-transparent ${active ? 'text-accent' : 'text-ink'} ${className}`}>
         {children}
       </button>
     </Tip>
