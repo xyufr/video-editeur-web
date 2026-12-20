@@ -35,7 +35,8 @@ test('one-click bilingual subtitles: Whisper + SMaLL-100, editable, exported', a
   await expect(page.getByTestId('bi-to')).toHaveValue('zh');
   const t0 = Date.now();
   await page.getByTestId('bi-start').click();
-  await expect(page.getByTestId('bi-stage-done')).toHaveAttribute('data-state', 'done', { timeout: 10 * 60_000 });
+  // The dialog closes once both tracks exist.
+  await expect(page.getByTestId('ai-dialog')).toBeHidden({ timeout: 10 * 60_000 });
   console.log(`bilingual pipeline: ${Date.now() - t0} ms`);
   const s = await state(page);
   const fr = s.project.cues.filter((c) => c.language === 'fr');

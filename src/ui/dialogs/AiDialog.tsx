@@ -259,6 +259,8 @@ function TranslatePanel({ ready, goModels }: { ready: (id: string, v: Variant) =
       const msg = out.cancelled ? t('Translation cancelled: {0} subtitles translated and kept', out.cues.length)
         : out.skipped ? t('{0} subtitles translated; {1} left untranslated (empty model output)', out.cues.length, out.skipped) : t('{0} subtitles translated', out.cues.length);
       s.toast(out.flagged ? `${msg} · ${t('{0} to review', out.flagged)}` : msg, out.skipped || out.flagged || out.cancelled ? 'info' : 'success');
+      // A completed translation closes the dialog (the toast reports it); a cancelled one keeps it open.
+      if (!out.cancelled) s.setDialog(null);
     } catch (err) {
       const msg = (err as Error).message;
       if (msg !== 'cancelled') job.setError(msg.startsWith('model-not-downloaded') ? t('The model is not downloaded') : msg);

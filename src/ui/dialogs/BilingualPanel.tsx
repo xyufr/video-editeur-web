@@ -85,6 +85,8 @@ export function BilingualPanel({ ready, webgpu, goModels }: { ready: (id: string
       setStage(out.cancelled ? null : 'done');
       const msg = out.cancelled ? t('Translation cancelled: {0} subtitles translated and kept', out.cues.length) : t('Bilingual subtitles created: {0} {1} and {2} {3}', useEditor.getState().project.cues.filter((c) => !c.trackID && c.language === from).length, L[from], out.cues.length, L[to]);
       useEditor.getState().toast(out.flagged ? `${msg} · ${t('{0} to review', out.flagged)}` : msg, out.cancelled || out.flagged ? 'info' : 'success');
+      // Completed: close the dialog (the toast reports the result). Cancelled: stay open to resume.
+      if (!out.cancelled) useEditor.getState().setDialog(null);
     } catch (err) {
       const msg = (err as Error).message;
       setStage(null);

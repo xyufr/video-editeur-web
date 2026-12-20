@@ -130,6 +130,7 @@ test('B: French subtitles translated directly to Chinese, linked, timed, editabl
   await page.getByTestId('ai-translate').click();
   await expect.poll(async () => (await state(page)).project.cues.filter((c) => c.language === 'zh').length, { timeout: 180_000 }).toBe(7);
   console.log(`7 cues fr→zh (one long, split): ${Date.now() - t0} ms`);
+  await expect(page.getByTestId('ai-dialog')).toBeHidden();
   const s = await state(page);
   const fr = s.project.cues.filter((c) => c.language === 'fr');
   const zh = s.project.cues.filter((c) => c.language === 'zh') as (typeof fr[number] & { sourceID?: string; mt?: string; review?: string[] })[];
@@ -167,7 +168,8 @@ test('B: French subtitles translated directly to Chinese, linked, timed, editabl
   await page.getByTestId('ai-to').selectOption('zh');
   await expect(page.getByTestId('ai-overwrite-edited')).toBeVisible();
   await page.getByTestId('ai-translate').click();
-  await expect(page.getByTestId('ai-translate')).toBeEnabled({ timeout: 180_000 });
+  // A completed translation closes the dialog.
+  await expect(page.getByTestId('ai-dialog')).toBeHidden({ timeout: 180_000 });
   await expect.poll(async () => (await state(page)).project.cues.filter((c) => c.language === 'zh').length, { timeout: 180_000 }).toBe(7);
   expect((await state(page)).project.cues.some((c) => c.text === '大家好！（人工修改）')).toBe(true);
 
